@@ -99,17 +99,19 @@ endif()
 get_filename_component(_mosflm_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 if(NOT DEFINED CACHE{MOSFLM_IPMOSFLM_ROOT}
    OR "${MOSFLM_IPMOSFLM_ROOT}" MATCHES "mosflm-cpp"
-   OR NOT EXISTS "${MOSFLM_IPMOSFLM_ROOT}/cbf/lib/libcbf.a")
+   OR NOT EXISTS "${MOSFLM_IPMOSFLM_ROOT}/third_party/cbf/lib/libcbf.a")
     set(MOSFLM_IPMOSFLM_ROOT "${_mosflm_repo_root}" CACHE PATH
         "ProcessingLab repository root (CBF + DPS libs)" FORCE)
 endif()
 get_filename_component(MOSFLM_IPMOSFLM_ROOT "${MOSFLM_IPMOSFLM_ROOT}" ABSOLUTE)
-set(MOSFLM_CBF_INCLUDE_DIR "${MOSFLM_IPMOSFLM_ROOT}/cbf/include")
-set(MOSFLM_CBF_LIB "${MOSFLM_IPMOSFLM_ROOT}/cbf/lib/libcbf.a")
+# Code from other projects (CBFlib, bitshuffle, LZ4, …), each with its licence.
+set(MOSFLM_THIRD_PARTY_DIR "${MOSFLM_IPMOSFLM_ROOT}/third_party")
+set(MOSFLM_CBF_INCLUDE_DIR "${MOSFLM_THIRD_PARTY_DIR}/cbf/include")
+set(MOSFLM_CBF_LIB "${MOSFLM_THIRD_PARTY_DIR}/cbf/lib/libcbf.a")
 if(NOT EXISTS "${MOSFLM_CBF_LIB}")
     message(FATAL_ERROR
         "CBFlib not found at ${MOSFLM_CBF_LIB}\n"
-        "Build it first: make -C ${MOSFLM_IPMOSFLM_ROOT}/cbf  (or: make cbf-lib)")
+        "Build it first: make -C ${MOSFLM_THIRD_PARTY_DIR}/cbf  (or: make cbf-lib)")
 endif()
 
 # Prebuilt DPS (Cambridge Bravais + FFT indexer).
@@ -225,6 +227,10 @@ else()
 endif()
 
 set(MOSFLM_GEOMETRY_SOURCES
+    # Spot files and their reciprocal vectors: PROCESS refines on the
+    # FINDSPOTS spots, so these do not need the optional DPS indexer.
+    src/indexing/SpotList.cpp
+    src/indexing/SpotToRlp.cpp
     src/geometry/UnitCell.cpp
     src/geometry/CellFix.cpp
     src/geometry/MetricTensorProjector.cpp
@@ -263,6 +269,7 @@ set(MOSFLM_GEOMETRY_SOURCES
     src/diffraction/ProfileFitter.cpp
     src/diffraction/LpCorrection.cpp
     src/diffraction/DataQualityStats.cpp
+    src/diffraction/SystematicAbsences.cpp
     src/refinement/PostRefinement.cpp
     src/refinement/PositionalRefinement.cpp
     src/control/ControlSession.cpp
@@ -281,10 +288,10 @@ set(MOSFLM_GEOMETRY_SOURCES
 
 if(MOSFLM_HAS_HDF5)
     list(APPEND MOSFLM_GEOMETRY_SOURCES
-        ${MOSFLM_IPMOSFLM_ROOT}/lz4/lz4.c
-        ${MOSFLM_IPMOSFLM_ROOT}/lz4/h5zlz4.c
-        ${MOSFLM_IPMOSFLM_ROOT}/bitshuffle/bitshuffle.c
-        ${MOSFLM_IPMOSFLM_ROOT}/bitshuffle/bshuf_h5filter.c
+        ${MOSFLM_THIRD_PARTY_DIR}/lz4/lz4.c
+        ${MOSFLM_THIRD_PARTY_DIR}/lz4/h5zlz4.c
+        ${MOSFLM_THIRD_PARTY_DIR}/bitshuffle/bitshuffle.c
+        ${MOSFLM_THIRD_PARTY_DIR}/bitshuffle/bshuf_h5filter.c
     )
 endif()
 
@@ -322,8 +329,8 @@ endif()
 if(MOSFLM_HAS_HDF5)
     target_include_directories(processinglab_geometry PRIVATE
         ${HDF5_INCLUDE_DIRS}
-        ${MOSFLM_IPMOSFLM_ROOT}/lz4
-        ${MOSFLM_IPMOSFLM_ROOT}/bitshuffle
+        ${MOSFLM_THIRD_PARTY_DIR}/lz4
+        ${MOSFLM_THIRD_PARTY_DIR}/bitshuffle
     )
     # ${HDF5_LIBRARIES} is often only libhdf5; H5LT lives in libhdf5_hl.
     target_link_libraries(processinglab_geometry PRIVATE ${HDF5_LIBRARIES})
@@ -337,10 +344,10 @@ if(MOSFLM_HAS_HDF5)
     target_compile_definitions(processinglab_geometry PUBLIC MOSFLM_HAS_HDF5=1)
     # Vendored filter sources are C99.
     set_source_files_properties(
-        ${MOSFLM_IPMOSFLM_ROOT}/lz4/lz4.c
-        ${MOSFLM_IPMOSFLM_ROOT}/lz4/h5zlz4.c
-        ${MOSFLM_IPMOSFLM_ROOT}/bitshuffle/bitshuffle.c
-        ${MOSFLM_IPMOSFLM_ROOT}/bitshuffle/bshuf_h5filter.c
+        ${MOSFLM_THIRD_PARTY_DIR}/lz4/lz4.c
+        ${MOSFLM_THIRD_PARTY_DIR}/lz4/h5zlz4.c
+        ${MOSFLM_THIRD_PARTY_DIR}/bitshuffle/bitshuffle.c
+        ${MOSFLM_THIRD_PARTY_DIR}/bitshuffle/bshuf_h5filter.c
         PROPERTIES LANGUAGE C
     )
 endif()
@@ -349,7 +356,6 @@ if(MOSFLM_HAS_DPS_BRAVAIS)
     set(MOSFLM_INDEXING_SOURCES
         src/indexing/BravaisClassifier.cpp
         src/indexing/BravaisSelect.cpp
-        src/indexing/SpotList.cpp
         src/indexing/SpotFinder.cpp
         src/indexing/MultiFrameSpotFinder.cpp
     )
@@ -359,8 +365,8 @@ if(MOSFLM_HAS_DPS_BRAVAIS)
             src/indexing/DiffVectorIndex.cpp
             src/indexing/Fft3dIndex.cpp
             src/indexing/LocalIndexAssign.cpp
+            src/indexing/MaxCell.cpp
             src/indexing/IdxrefRefine.cpp
-            src/indexing/SpotToRlp.cpp
             src/indexing/SupercellReduce.cpp
             src/indexing/ControlAutoIndex.cpp
             src/indexing/ControlFindSpots.cpp
@@ -717,6 +723,25 @@ if(BUILD_TESTING)
     add_executable(test_image_io tests/unit/test_image_io.cpp)
     target_link_libraries(test_image_io PRIVATE processinglab_geometry)
     add_test(NAME image_io COMMAND test_image_io)
+
+    if(MOSFLM_HAS_HDF5)
+        # Writes synthetic NeXus files, so it needs HDF5 and bitshuffle directly.
+        add_executable(test_hdf5_reader tests/unit/test_hdf5_reader.cpp)
+        target_include_directories(test_hdf5_reader PRIVATE
+            ${HDF5_INCLUDE_DIRS}
+            ${MOSFLM_THIRD_PARTY_DIR}/bitshuffle
+        )
+        target_link_libraries(test_hdf5_reader PRIVATE processinglab_geometry
+            ${HDF5_LIBRARIES})
+        if(TARGET hdf5::hdf5_hl)
+            target_link_libraries(test_hdf5_reader PRIVATE hdf5::hdf5_hl)
+        elseif(HDF5_HL_LIBRARIES)
+            target_link_libraries(test_hdf5_reader PRIVATE ${HDF5_HL_LIBRARIES})
+        else()
+            target_link_libraries(test_hdf5_reader PRIVATE hdf5_hl)
+        endif()
+        add_test(NAME hdf5_reader COMMAND test_hdf5_reader)
+    endif()
 
     add_executable(test_imosflm_socket tests/unit/test_imosflm_socket.cpp)
     target_link_libraries(test_imosflm_socket PRIVATE processinglab_geometry)
@@ -1285,6 +1310,26 @@ if(BUILD_TESTING)
         add_test(
             NAME supercell_reduce
             COMMAND test_supercell_reduce
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        )
+
+        add_executable(test_multiframe_spot_finder
+            tests/unit/test_multiframe_spot_finder.cpp
+        )
+        target_link_libraries(test_multiframe_spot_finder PRIVATE processinglab_indexing)
+        add_test(
+            NAME multiframe_spot_finder
+            COMMAND test_multiframe_spot_finder
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        )
+
+        add_executable(test_max_cell
+            tests/unit/test_max_cell.cpp
+        )
+        target_link_libraries(test_max_cell PRIVATE processinglab_indexing)
+        add_test(
+            NAME max_cell
+            COMMAND test_max_cell
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         )
 

@@ -2,6 +2,7 @@
 
 #include "mosflm/crystal/SpaceGroupInfo.hpp"
 #include "mosflm/diffraction/DataQualityStats.hpp"
+#include "mosflm/diffraction/SystematicAbsences.hpp"
 #include "mosflm/diffraction/Defpix.hpp"
 #include "mosflm/diffraction/DetectorInit.hpp"
 #include "mosflm/diffraction/PartialSummation.hpp"
@@ -15,6 +16,8 @@
 #include "mosflm/geometry/OrientationMatrix.hpp"
 #include "mosflm/io/XparmIO.hpp"
 #include "mosflm/image/ImageIO.hpp"
+#include "mosflm/indexing/SpotList.hpp"
+#include "mosflm/indexing/SpotToRlp.hpp"
 #include "mosflm/refinement/PositionalRefinement.hpp"
 #include "mosflm/refinement/PostRefinement.hpp"
 #include "mosflm/util/OpenMP.hpp"
@@ -796,6 +799,7 @@ void ControlSession::apply_keyword(
             throw std::invalid_argument("CONTROL DMAX needs 1 value");
         }
         state_.dmax_A = require_double(args[0], "DMAX");
+        state_.dmax_explicit = true;
         return;
     }
     if (key == "DMIN") {
@@ -816,6 +820,7 @@ void ControlSession::apply_keyword(
         if (args.size() >= 2) {
             state_.dmax_A = require_double(args[0], "RESOLUTION");
             state_.dmin_A = require_double(args[1], "RESOLUTION");
+            state_.dmax_explicit = true;
         } else {
             state_.dmin_A = require_double(args[0], "RESOLUTION");
         }
@@ -976,6 +981,11 @@ void ControlSession::apply_keyword(
         parse_strategy_args(args);
         return;
     }
+    if (key == "CORRECT") {
+        state_.correct_pending = true;
+        state_.correct_done = false;
+        return;
+    }
     if (key == "MULTILATTICE" || key == "LATTICE") {
         // MULTILATTICE followed by 9 matrix numbers (extra lattice).
         if (args.size() < 9) {
@@ -1025,7 +1035,7 @@ void ControlSession::apply_keyword(
     }
     if (key == "DEFPIX") {
         // DEFPIX [ON|OFF] [FRAMES n] [VALUE_RANGE lo hi] [SHADOWS ON|OFF]
-        //        [DEFECTS ON|OFF] [FILE name|OFF]
+        //        [DEFECTS ON|OFF] [HALO ON|OFF] [FILE name|OFF]
         auto& d = state_.defpix;
         const auto on = [&](std::size_t i) {
             if (i >= args.size()) {
@@ -1050,13 +1060,15 @@ void ControlSession::apply_keyword(
                 d.find_shadows = on(++i);
             } else if (a == "DEFECTS") {
                 d.find_defects = on(++i);
+            } else if (a == "HALO") {
+                d.find_halo = on(++i);
             } else if (a == "FILE" && i + 1 < args.size()) {
                 const std::string f = args[++i];
                 state_.defpix_file = upper(f) == "OFF" ? std::filesystem::path() : std::filesystem::path(f);
             } else {
                 throw std::invalid_argument(
                     "CONTROL DEFPIX: unexpected '" + args[i] +
-                    "' (ON, OFF, FRAMES n, VALUE_RANGE lo hi, SHADOWS ON|OFF, DEFECTS ON|OFF, FILE name|OFF)"
+                    "' (ON, OFF, FRAMES n, VALUE_RANGE lo hi, SHADOWS ON|OFF, DEFECTS ON|OFF, HALO ON|OFF, FILE name|OFF)"
                 );
             }
         }
@@ -1226,6 +1238,80 @@ void collect_positional_observations(
     }
 }
 
+/// FINDSPOTS spots as positional observations (XDS IDXREF's input): their
+/// centroids come from the spot finder, so unlike measurement-box centroids
+/// they are not pulled toward a poor prediction. Indexed with the current
+/// matrix; spots further than ``max_dev`` from integer h, k, l are left out.
+std::vector<refinement::PositionalObservation> spot_list_observations(
+    const indexing::SpotList& spots,
+    const ControlState& state,
+    double wavelength_A,
+    double distance_mm,
+    double image_beam_x_mm,
+    double image_beam_y_mm,
+    double pixel_x_mm,
+    double pixel_y_mm,
+    double yscale,
+    double phi_sigma_deg,
+    double max_dev = 0.3
+) {
+    std::vector<float> x;
+    std::vector<float> y;
+    std::vector<float> z;
+    // One reciprocal vector per spot, in order (every spot maps).
+    (void)indexing::spots_to_rlp_xyz(
+        spots, {}, {distance_mm, wavelength_A, image_beam_x_mm, image_beam_y_mm}, x, y, z
+    );
+    const Eigen::Matrix3d to_hkl =
+        mosflm_amat_to_xyz_reciprocal(state.amat, wavelength_A, state.spt_invertx).inverse();
+    std::vector<refinement::PositionalObservation> out;
+    for (std::size_t i = 0; i < x.size() && i < spots.spots.size(); ++i) {
+        const Eigen::Vector3d f = to_hkl * Eigen::Vector3d(x[i], y[i], z[i]);
+        const Eigen::Vector3d n = f.array().round().matrix();
+        if ((f - n).cwiseAbs().maxCoeff() > max_dev || n.isZero()) {
+            continue;
+        }
+        const auto& s = spots.spots[i];
+        // Same mapping as IDXREF (build_idxref_observations): .spt image mm
+        // → MOSFLM XDET/YDET pixels, the frame the predictor works in.
+        refinement::PositionalObservation o;
+        o.h = static_cast<int>(n.x());
+        o.k = static_cast<int>(n.y());
+        o.l = static_cast<int>(n.z());
+        cpp_mm_to_mosflm_xdet_yscale(
+            s.y_mm - image_beam_y_mm, s.x_mm - image_beam_x_mm, image_beam_x_mm, image_beam_y_mm,
+            pixel_x_mm, pixel_y_mm, yscale, o.xdet_obs_px, o.ydet_obs_px
+        );
+        // Merged spots carry their intensity-weighted φ centroid.
+        o.phi_deg = s.phi_end_deg;
+        o.phi_obs_deg = s.phi_end_deg;
+        o.phi_sigma_deg = phi_sigma_deg;
+        out.push_back(o);
+    }
+    return out;
+}
+
+/// Which parameters a positional refinement may move.
+enum class RefineScope {
+    /// Everything REFINE allows: the pre-refinement, which sets the cell
+    /// and detector tilt/twist for the sweep.
+    Global,
+    /// One block of frames: misset, beam and distance only (XDS INTEGRATE's
+    /// default). Over a few degrees the spot radii fix only distance ÷ cell,
+    /// and twist trades with the misset, so a free cell and tilt/twist
+    /// wander together from block to block (76c1b: distance 385 → 392 mm,
+    /// c 71.8 → 74.5 Å, twist −4 → −12 mrad) and pull the predicted φ off
+    /// the spots. Distance alone takes up the radial scale without moving φ.
+    Block,
+    /// Fallback when a block's step exceeds the caps: misset and beam only,
+    /// so the crystal is still followed.
+    Orientation,
+    /// The sweep so far (XDS CORRECT-like): misset, cell and tilt/twist from
+    /// observations pooled over a wide φ range, which fixes the cell's shape
+    /// where a few degrees cannot. Distance and beam stay with the blocks.
+    Sweep,
+};
+
 /// MOSFLM-style positional refinement of misset, symmetry-constrained cell,
 /// distance and beam against observed centroids; applies the result to
 /// CONTROL state when the residual improves.
@@ -1237,7 +1323,8 @@ bool refine_geometry_positional(
     const DetectorGeometry& det,
     double image_beam_x_mm,
     double image_beam_y_mm,
-    std::string_view label
+    std::string_view label,
+    RefineScope scope = RefineScope::Global
 ) {
     const gemmi::SpaceGroup* sg =
         state.has_symmetry
@@ -1249,21 +1336,32 @@ bool refine_geometry_positional(
         OrientationMatrix::from_mosflm_orientation_matrix(state.amat, lam);
     refinement::PositionalRefinementSettings settings;
     settings.refine_orientation = state.refine_orientation;
-    settings.refine_cell = state.refine_cell;
-    settings.refine_distance = state.refine_distance;
-    settings.refine_beam = state.refine_beam;
-    settings.refine_tilt_twist = state.refine_tilt_twist;
+    const bool wide = scope == RefineScope::Global || scope == RefineScope::Sweep;
+    settings.refine_cell = state.refine_cell && wide;
+    settings.refine_distance =
+        state.refine_distance && (scope == RefineScope::Global || scope == RefineScope::Block);
+    settings.refine_beam = state.refine_beam && scope != RefineScope::Sweep;
+    settings.refine_tilt_twist = state.refine_tilt_twist && wide;
     const auto res = refinement::PositionalRefiner{}.refine(
         orient, sg, lam, det, image_beam_x_mm, image_beam_y_mm, obs, settings
     );
     std::cout << std::fixed << std::setprecision(3) << "  POSITIONAL REFINE ("
-              << label << "): n=" << res.n_used << "/" << res.n_input;
+              << label << (scope == RefineScope::Orientation ? ", misset and beam only" : "")
+              << "): n=" << res.n_used << "/" << res.n_input;
     if (!res.ok) {
         std::cout << " rms0=" << res.rms_initial_px << " px (not applied: "
                   << res.reason << ")\n";
+        // A block that moves too far may still be followed in orientation.
+        if (scope == RefineScope::Block && res.reason.starts_with("change exceeds caps")) {
+            return refine_geometry_positional(
+                state, obs, det, image_beam_x_mm, image_beam_y_mm, label, RefineScope::Orientation
+            );
+        }
         return false;
     }
-    std::cout << " rms=" << res.rms_initial_px << "→" << res.rms_px << " px"
+    std::cout << " rms=" << res.rms_initial_px << "→" << res.rms_px << " (xy " << std::setprecision(2)
+              << res.rms_xy_px << " px, mean " << res.mean_dx_px << "," << res.mean_dy_px << " px, φ "
+              << res.rms_phi_deg << "°)" << std::setprecision(3)
               << " DISTANCE " << det.distance_mm << "→" << res.distance_mm
               << " BEAM " << res.beam_x_mm << " " << res.beam_y_mm
               << " TILT/TWIST " << std::setprecision(2) << res.tilt_mrad << "/"
@@ -1317,11 +1415,10 @@ void collect_summed_observations(
     }
 }
 
-/// XDS-style rocking-width estimate: one width fitted to the per-frame
-/// intensities of strong, complete reflections
-/// (:func:`diffraction::fit_rocking_width`). A per-reflection φ second
-/// moment fed back through MOSAIC → measurement reach and ran away on
-/// 76c1b. Updates MOSAIC (keeping DIV) unless MOSAIC came from CONTROL.
+/// XDS reflecting-range estimate. :func:`diffraction::fit_rocking_width`
+/// returns σ_M, the median standard deviation of ε = ζ Δφ inside a fixed
+/// 1° cap. Move 30% of the way toward it and by at most 0.05° per call, so
+/// a single block cannot run the width up into its own measurement reach.
 /// \return True if MOSAIC changed.
 bool estimate_rocking_width(
     ControlState& state,
@@ -1331,15 +1428,15 @@ bool estimate_rocking_width(
     if (!state.auto_sigma_msd || state.mosaic_from_user || !(osc_w_deg > 0.0)) {
         return false;
     }
-    const double div = state.has_divergence ? std::max(state.divh_deg, state.divv_deg) : 0.0;
-    const double width_now = std::max(state.mosaic_deg + div, 1e-3);
-    const auto fit = diffraction::fit_rocking_width(slices, width_now, osc_w_deg);
+    const double sigma_now = std::max(state.mosaic_deg, 1e-3);
+    const auto fit = diffraction::fit_rocking_width(slices, sigma_now, osc_w_deg);
     if (!fit) {
         return false;
     }
-    const double mosaic = std::clamp(fit->width_deg - div, 0.02, 2.0);
-    std::cout << std::fixed << std::setprecision(3) << "  ROCKING WIDTH: "
-              << fit->width_deg << " deg from " << fit->n_reflections
+    const double step = std::clamp(0.3 * (fit->sigma_m_deg - state.mosaic_deg), -0.05, 0.05);
+    const double mosaic = std::clamp(state.mosaic_deg + step, 0.02, 2.0);
+    std::cout << std::fixed << std::setprecision(3) << "  SIGMAR: "
+              << fit->sigma_m_deg << " deg from " << fit->n_reflections
               << " reflections → MOSAIC " << state.mosaic_deg << "→" << mosaic
               << '\n';
     if (std::fabs(mosaic - state.mosaic_deg) < 0.005) {
@@ -1719,6 +1816,25 @@ void print_process_run_summary(
             crystal, acc.mosflm_reflections, dmax_A, dmin_A
         );
         diffraction::write_data_quality_table(std::cout, quality);
+
+        // Store the per-image components against full-sweep reflection means
+        // so reports can plot raw PROCESS R-meas without reparsing Aimless.
+        const auto image_rmeas = diffraction::compute_image_rmeas(
+            crystal, acc.mosflm_reflections, dmax_A, dmin_A
+        );
+        const auto old_flags = std::cout.flags();
+        const auto old_precision = std::cout.precision();
+        std::cout << "\nIMAGE_RMEAS columns=image,n_accepted,n_compared,rmeas_pct\n";
+        std::cout << "# Unscaled PROCESS data; weighted full-run HKL means; "
+                     "n>=2; denominator=sum(abs(I)); filters match RESOLUTION_BINS.\n";
+        std::cout << std::fixed << std::setprecision(1);
+        for (const auto& row : image_rmeas) {
+            std::cout << row.image << ',' << row.n_accepted << ','
+                      << row.n_compared << ',' << row.rmeas_pct << '\n';
+        }
+        std::cout << "IMAGE_RMEAS_END\n";
+        std::cout.flags(old_flags);
+        std::cout.precision(old_precision);
     }
 }
 
@@ -2014,6 +2130,13 @@ std::filesystem::path ControlSession::resolve_image_path(
     );
 }
 
+double ControlSession::integration_dmax_A() const {
+    if (state_.dmax_explicit || !(halo_dmax_A_ > 0.0)) {
+        return state_.dmax_A;
+    }
+    return state_.dmax_A > 0.0 ? std::min(state_.dmax_A, halo_dmax_A_) : halo_dmax_A_;
+}
+
 std::optional<DefpixSummary> ControlSession::run_defpix_stage(
     const std::optional<std::filesystem::path>& image_override,
     const image::DiffractionImage& image0,
@@ -2023,6 +2146,7 @@ std::optional<DefpixSummary> ControlSession::run_defpix_stage(
 ) {
     defpix_mask_.reset();
     defpix_width_ = 0;
+    halo_dmax_A_ = 0.0;
     if (!state_.defpix.enabled) {
         return std::nullopt;
     }
@@ -2056,6 +2180,12 @@ std::optional<DefpixSummary> ControlSession::run_defpix_stage(
     s.shaded = res.count(PixelStatus::Shaded);
     s.defective = res.count(PixelStatus::Defective);
     s.hot = res.count(PixelStatus::Hot);
+    s.halo = res.count(PixelStatus::Halo);
+    s.halo_radius_px = res.halo.found ? res.halo.radius_px : 0.0;
+    if (res.halo.found && !state_.dmax_explicit) {
+        halo_dmax_A_ = res.halo_dmax_A;
+        s.halo_dmax_A = res.halo_dmax_A;
+    }
     s.shadow_block_px = res.shadow_block_px;
     s.defects_skipped = defects_skipped;
     if (res.n_rejected() > 0) {
@@ -2091,9 +2221,33 @@ std::optional<DefpixSummary> ControlSession::run_defpix_stage(
     } else if (s.frames.size() < 3) {
         std::cout << "  Shaded / defective / hot pixels not looked for (needs 3 or more frames)\n";
     }
+    if (res.halo.found) {
+        std::cout << std::fixed << std::setprecision(0) << "  Beam halo: " << res.halo.n_pixels
+                  << " pixels above " << g(settings.halo_factor) << "x their ring's background (>= "
+                  << g(settings.halo_significance) << " sigma, " << res.halo.bin_px
+                  << " px bins); ignored";
+        if (res.halo.radius_px > 0.0) {
+            std::cout << "; at the beam median " << res.halo.median_radius_px << " px, out to "
+                      << res.halo.radius_px << " px";
+        } else {
+            std::cout << "; all beside the shaded region, none at the beam";
+        }
+        std::cout << '\n';
+        if (s.halo_dmax_A > 0.0) {
+            std::cout << "  Low-resolution limit for integration: " << std::fixed << std::setprecision(2) << s.halo_dmax_A
+                      << " Å (halo + " << g(settings.halo_margin_px) << " px; indexing DMAX unchanged)\n";
+        } else {
+            std::cout << "  Low-resolution limit for integration stays " << g(state_.dmax_A)
+                      << " Å (set by DMAX / RESOLUTION)\n";
+        }
+    } else if (settings.find_halo && s.shadow_block_px > 0) {
+        std::cout << "  Beam halo: none (no region at the beam above " << g(settings.halo_factor)
+                  << "x its ring's background and >= " << g(settings.halo_significance) << " sigma)\n";
+    }
     if (defects_skipped) {
         std::cout << "  Defective / hot pixels not looked for: the frames span " << g(span_deg) << "°, under "
-                  << g(kDefectMinSpanDeg) << "° (a spot could stay bright throughout)\n";
+                  << g(kDefectMinSpanDeg) << "° (a spot could stay bright throughout); only pixels overloaded in "
+                  << "every sampled frame (gaps, dead pixels) are counted as defective\n";
     }
     const auto row = [](const char* what, std::size_t n) {
         std::cout << "    " << std::left << std::setw(28) << what << std::right << std::setw(10) << n << '\n';
@@ -2105,6 +2259,7 @@ std::optional<DefpixSummary> ControlSession::run_defpix_stage(
     row("shaded", s.shaded);
     row("defective (overloaded)", s.defective);
     row("hot", s.hot);
+    row("in the beam halo", s.halo);
     row("trusted", s.trusted);
     int listed = 0;
     for (std::size_t i = 0; i < res.status.size() && listed < 10; ++i) {
@@ -2230,7 +2385,7 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     prediction.divh_deg = state_.has_divergence ? state_.divh_deg : 0.0;
     prediction.divv_deg = state_.has_divergence ? state_.divv_deg : 0.0;
     prediction.dmin_A = resolved_dmin_A(state_, image.metadata);
-    prediction.dmax_A = state_.dmax_A;
+    prediction.dmax_A = integration_dmax_A();
     prediction.phi_step_deg = state_.phi_step_deg;
     prediction.apply_systematic_absences = true;
     // REEK PROCESS: do not widen Ewald with mosaic (avoids multi-frame
@@ -2341,7 +2496,7 @@ diffraction::ProcessRequest ControlSession::make_process_request(
         diffraction::TrustedRegionSettings tr;
         tr.cover_panel = true;
         tr.dmin_A = prediction.dmin_A;
-        tr.dmax_A = state_.dmax_A > 0.0 ? state_.dmax_A : 0.0;
+        tr.dmax_A = std::max(integration_dmax_A(), 0.0);
         tr.beam_x_mm = prediction.panel_beam_x_mm;
         tr.beam_y_mm = prediction.panel_beam_y_mm;
         measurement.trusted_mask =
@@ -2586,6 +2741,19 @@ ControlGoResult ControlSession::go(
         state_.done_run = true;
         out.ran_autoindex = true;
         out.message = "AUTOINDEX complete";
+        if (state_.has_matrix && state_.has_cell) {
+            AutoindexReport rep;
+            rep.cell = state_.cell;
+            rep.amat = state_.amat;
+            rep.wavelength_A = state_.wavelength_A;
+            rep.lattice_system = state_.autoindex_system;
+            rep.lattice_character = state_.autoindex_character;
+            rep.n_spots_used = state_.autoindex_n_spots;
+            rep.n_indexed = state_.autoindex_n_indexed;
+            rep.indexed_frac = state_.autoindex_indexed_frac;
+            rep.rmsd_hkl = state_.autoindex_rmsd_hkl;
+            out.autoindex = std::move(rep);
+        }
         // IDXREF analogue: write XPARM.XDS after successful index.
         if (state_.has_matrix && state_.has_cell) {
             const std::filesystem::path out_xparm =
@@ -2602,7 +2770,90 @@ ControlGoResult ControlSession::go(
         return out;
     }
 
-    if (state_.strategy_pending) {
+    if (state_.correct_pending && !state_.process_pending) {
+        state_.correct_pending = false;
+        const auto& rows = state_.last_integrated_reflections;
+        if (rows.empty())
+            throw std::runtime_error("CONTROL CORRECT: run PROCESS first");
+        const bool tetragonal =
+            std::fabs(state_.cell.a - state_.cell.b) /
+                    std::max(state_.cell.a, state_.cell.b) < 0.02 &&
+            std::fabs(state_.cell.alpha_deg - 90.0) < 2.0 &&
+            std::fabs(state_.cell.beta_deg - 90.0) < 2.0 &&
+            std::fabs(state_.cell.gamma_deg - 90.0) < 2.0;
+        out.correction = diffraction::analyze_systematic_absences(rows, tetragonal);
+        out.ran_correct = true;
+        state_.correct_done = true;
+        state_.done_run = true;
+        const auto& a = out.correction->axes;
+        std::cout << "\n SYSTEMATIC ABSENCE ANALYSIS (axial zones)\n"
+                  << " Zone  Period  PeakHeight   SD  Probability  Nobs\n";
+        for (const auto& z : a) {
+            std::cout << "   " << z.axis << "      " << z.period << "       "
+                      << z.peak_height << "   " << z.sd << "   "
+                      << z.probability << "       " << z.observations << "\n";
+        }
+        std::cout << " Laue twofold checks: a CC=" << out.correction->twofold_a_cc
+                  << " (" << out.correction->twofold_a_pairs << " pairs), b CC="
+                  << out.correction->twofold_b_cc << " ("
+                  << out.correction->twofold_b_pairs << " pairs)\n";
+        if (out.correction->suggested_space_group != 0) {
+            out.correction->applied_space_group = out.correction->suggested_space_group;
+            state_.symmetry_number = out.correction->applied_space_group;
+            state_.has_symmetry = true;
+            state_.correct_applied = true;
+            out.message = "axial absences suggest P 41 21 2 / P 43 21 2; "
+                          "applying conventional enantiomorph P 41 21 2";
+            std::cout << " Suggested space group: P 41 21 2 / P 43 21 2"
+                      << " (applying P 41 21 2; enantiomorph unresolved)\n";
+        } else {
+            out.message = "axial absences analyzed; no supported tetragonal screw-axis suggestion";
+        }
+        crystal::CrystalMetadata corrected_crystal;
+        corrected_crystal.cell = gemmi::UnitCell(
+            state_.cell.a, state_.cell.b, state_.cell.c,
+            state_.cell.alpha_deg, state_.cell.beta_deg, state_.cell.gamma_deg);
+        corrected_crystal.spacegroup = crystal::SpaceGroupInfo::find_by_number(
+            state_.symmetry_number);
+        out.correction_mtz = output_path(state_, state_.correct_mtz);
+        crystal::MtzAdapter::write_mosflm(
+            out.correction_mtz, corrected_crystal,
+            state_.last_integrated_reflections, state_.wavelength_A,
+            state_.last_integrated_scans, state_.correct_applied);
+        out.message += "; wrote " + out.correction_mtz.string();
+        std::cout << " Wrote corrected MTZ: " << out.correction_mtz << '\n';
+
+        // correct.log: the PROCESS resolution table, merged and screened for
+        // absences in the corrected space group. Echoed to the main log too.
+        if (corrected_crystal.spacegroup != nullptr) {
+            out.correction_log = output_path(state_, state_.correct_log);
+            std::ofstream log(out.correction_log);
+            if (!log)
+                throw std::runtime_error(
+                    "CONTROL CORRECT: cannot write " + out.correction_log.string());
+            std::ostringstream text;
+            text << " CORRECT: data quality in space group "
+                 << corrected_crystal.spacegroup->hm << " ("
+                 << corrected_crystal.spacegroup->number << ")"
+                 << (state_.correct_applied ? ", applied from axial absences"
+                                            : ", unchanged from PROCESS")
+                 << "\n Input: " << state_.last_integrated_reflections.size()
+                 << " integrated observations; output MTZ: "
+                 << out.correction_mtz.string() << '\n';
+            const auto quality = diffraction::compute_data_quality(
+                corrected_crystal, state_.last_integrated_reflections,
+                state_.dmax_A, state_.dmin_A);
+            diffraction::write_data_quality_table(text, quality);
+            log << text.str();
+            out.message += "; wrote " + out.correction_log.string();
+            std::cout << "\n" << text.str()
+                      << " Wrote corrected statistics: " << out.correction_log << '\n';
+        }
+        return out;
+    }
+
+    if (state_.strategy_pending && !state_.process_pending &&
+        !state_.correct_pending) {
         // MOSFLM STRATEGY: the rotation recording the target completeness.
         state_.strategy_pending = false;
         run_strategy(image_override, out);
@@ -2613,7 +2864,7 @@ ControlGoResult ControlSession::go(
     }
 
     if (!state_.process_pending) {
-        out.message = "GO with no pending PROCESS/FINDSPOTS/AUTOINDEX/STRATEGY";
+        out.message = "GO with no pending PROCESS/FINDSPOTS/AUTOINDEX/CORRECT/STRATEGY";
         return out;
     }
 
@@ -2845,6 +3096,63 @@ ControlGoResult ControlSession::go(
     // the margin keeps reflections that straddle a period boundary.
     std::vector<crystal::MosflmReflection> window_rows;
     constexpr int k_window_margin = 40;
+    // Observations pooled over the sweep for the cell (RefineScope::Sweep):
+    // at most this many per block, refined every few blocks once they span
+    // enough rotation to fix the cell's shape.
+    std::vector<refinement::PositionalObservation> sweep_obs;
+    constexpr std::size_t k_sweep_per_block = 400;
+    constexpr int k_sweep_every_blocks = 4;
+    constexpr double k_sweep_min_span_deg = 15.0;
+    int blocks_refined = 0;
+
+    // XDS IDXREF-style start: refine orientation, cell, distance, beam and
+    // tilt/twist on the FINDSPOTS spots before any frame is integrated or
+    // the measurement box is sized. Box centroids are pulled toward a
+    // prediction that is a few pixels off, so refining on them alone
+    // converges slowly (thaumatin: distance +0.07 mm per 25-frame block,
+    // tilt/twist held at 0 for 100 frames) while early frames lose intensity
+    // outside the box.
+    if (multi && want_periodic_postref) {
+        const auto spt_name = !state_.autoindex.spot_file.empty() ? state_.autoindex.spot_file
+                                                                   : state_.findspots.spot_file;
+        const auto spt = spt_name.empty() ? spt_name : output_path(state_, spt_name);
+        std::error_code ec;
+        if (!spt.empty() && std::filesystem::exists(spt, ec)) {
+            try {
+                const auto spots = indexing::SpotList::read_spt(spt);
+                // A second cycle re-indexes with the refined geometry, which
+                // brings in the spots the starting geometry misplaced.
+                for (int cycle = 1; cycle <= 2; ++cycle) {
+                    const auto req = make_process_request(image0, first);
+                    const auto& d = req.detector;
+                    const double osc = req.scan.phi_end_deg - req.scan.phi_start_deg;
+                    const auto obs = spot_list_observations(
+                        spots, state_, d.wavelength_A, d.distance_mm, req.integration.image_beam_x_mm,
+                        req.integration.image_beam_y_mm, d.pixel_size_x_mm, d.pixel_size_y_mm, d.yscale,
+                        std::max(osc, 0.05)
+                    );
+                    double phi_lo = std::numeric_limits<double>::infinity();
+                    double phi_hi = -phi_lo;
+                    for (const auto& o : obs) {
+                        phi_lo = std::min(phi_lo, o.phi_deg);
+                        phi_hi = std::max(phi_hi, o.phi_deg);
+                    }
+                    std::ostringstream label;
+                    label << std::fixed << std::setprecision(1) << "spot range cycle " << cycle << ", "
+                          << obs.size() << " of " << spots.spots.size() << " spots in "
+                          << spt.filename().string() << " indexed, φ " << phi_lo << "–" << phi_hi << "°";
+                    if (!refine_geometry_positional(
+                            state_, obs, d, req.integration.image_beam_x_mm,
+                            req.integration.image_beam_y_mm, label.str(), RefineScope::Global
+                        )) {
+                        break;
+                    }
+                }
+            } catch (const std::exception& ex) {
+                std::cerr << " *** WARNING **   SPOT-RANGE REFINE: " << ex.what() << '\n';
+            }
+        }
+    }
 
     // Measurement box from the spots (MOSFLM raster / XDS spot size) unless
     // PEAKHALF is set: integrate the first frames with the provisional box
@@ -3060,9 +3368,26 @@ ControlGoResult ControlSession::go(
                         outc.result.image_beam_x_mm,
                         outc.result.image_beam_y_mm,
                         "frames " + std::to_string(frame - period + 1) + "-" +
-                            std::to_string(frame)
+                            std::to_string(frame),
+                        RefineScope::Block
                     );
+                    // Pool an even sample of the block for the sweep's cell.
+                    const std::size_t stride = posref_obs.size() / k_sweep_per_block + 1;
+                    for (std::size_t j = 0; j < posref_obs.size(); j += stride) {
+                        sweep_obs.push_back(posref_obs[j]);
+                    }
                     posref_obs.clear();
+                    const double span_deg = (frame - first + 1) * osc_log;
+                    if (state_.refine_cell && ++blocks_refined % k_sweep_every_blocks == 0 &&
+                        span_deg >= k_sweep_min_span_deg) {
+                        refine_geometry_positional(
+                            state_, sweep_obs, outc.result.detector,
+                            outc.result.image_beam_x_mm,
+                            outc.result.image_beam_y_mm,
+                            "sweep, frames " + std::to_string(first) + "-" + std::to_string(frame),
+                            RefineScope::Sweep
+                        );
+                    }
                 }
             }
             print_process_image_row(frame, outc.stats);
@@ -3118,6 +3443,8 @@ ControlGoResult ControlSession::go(
     }
     out.crystal = crystal;
     out.process = std::move(acc);
+    state_.last_integrated_reflections = out.process.mosflm_reflections;
+    state_.last_integrated_scans = out.process.batch_scans;
 
     std::string msg = "PROCESS complete frames " + std::to_string(first) +
                       "-" + std::to_string(last) + " (" +

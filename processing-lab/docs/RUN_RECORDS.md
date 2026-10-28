@@ -103,11 +103,11 @@ the same keys:
 
 | Key | Meaning |
 | --- | ------- |
-| `name` | `find_spots` (`RunStep.FIND_SPOTS`, CONTROL `FINDSPOTS`), `indexing` (`RunStep.INDEXING`, `AUTOINDEX`), `defpix` (`RunStep.DEFPIX`, the start of `PROCESS`), `integrate` (`RunStep.INTEGRATE`, `PROCESS`) or `strategy` (`RunStep.STRATEGY`, `STRATEGY`) |
+| `name` | `find_spots` (`RunStep.FIND_SPOTS`, CONTROL `FINDSPOTS`), `indexing` (`RunStep.INDEXING`, `AUTOINDEX`), `defpix` (`RunStep.DEFPIX`, the start of `PROCESS`), `integrate` (`RunStep.INTEGRATE`, `PROCESS`), `correct` (`RunStep.CORRECT`, `CORRECT`) or `strategy` (`RunStep.STRATEGY`, `STRATEGY`) |
 | `status` | `pending` → `running` → `completed` or `failed`; `skipped` if the run finished without reaching it |
 | `started_at`, `finished_at`, `duration_s` | Stage timing, or `null` |
 | `message` | Human-readable summary, or `null`. Facts are in `results`; don't parse this. |
-| `results` | Machine-readable summary, or `null`. `find_spots`: `{spots}`. `indexing`: `{lattice, indexed_fraction, rmsd_hkl}`. `strategy`: `{completeness_pct, rotation_deg, start_deg, images}` (`completeness_pct: null` and `max_completeness_pct` when the target can't be reached). `defpix`: `{trusted_pixels, ignored_pixels}` (the counts by kind are in `integration.defpix`). `integrate`: `{integrated_reflections}`. |
+| `results` | Machine-readable summary, or `null`. `find_spots`: `{spots}`. `indexing`: `{lattice, indexed_fraction, rmsd_hkl}`. `correct`: axial Fourier scores and any suggested/applied space group. `strategy`: `{completeness_pct, rotation_deg, start_deg, images}` (`completeness_pct: null` and `max_completeness_pct` when the target can't be reached). `defpix`: `{trusted_pixels, ignored_pixels}` (the counts by kind are in `integration.defpix`). `integrate`: `{integrated_reflections}`. |
 | `error` | The stage's error, or `null` |
 
 A completed stage means it ran. It doesn't mean its result is right: a
@@ -225,7 +225,10 @@ through `refinement.tilt_twist_mrad`, as before.
 
 `defpix.pixels` counts every pixel once: `trusted`, `detector_masked` (gaps
 and the detector's bad-pixel mask), `untrusted_region`, `excluded_resolution`,
-`shaded`, `defective` and `hot`. Integration ignores all but `trusted`.
+`shaded`, `defective`, `hot` and `halo` (inside the beam halo). Integration
+ignores all but `trusted`. `defpix.halo` is `{radius_px,
+integration_dmax_angstrom}` when a halo was found (the limit `null` when
+`DMAX` / `RESOLUTION` set it), otherwise `null`.
 Its control image is listed in `outputs` with kind `defpix_image`; the
 settings are in `input.json` `settings.integration.defpix`.
 

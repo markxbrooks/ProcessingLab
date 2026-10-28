@@ -14,17 +14,26 @@
 namespace mosflm::diffraction {
 namespace {
 
-/// F77 IGFLAG / IBAD bit mask (WRMTZ write policy).
+/// F77 IGFLAG / IBAD bit mask (WRMTZ write policy). Aimless rejects any
+/// non-zero flag, and reads these bits with MOSFLM's meanings.
 constexpr int kIbadBgratio = 1;
 constexpr int kIbadPkratio = 2;
+/// Set only when the profile intensity is below −5σ (MOSFLM
+/// ``ISPOTPRO < -5*ISIGPRO``). A merely negative I is a weak measurement.
 constexpr int kIbadNegProfile = 4;
 constexpr int kIbadBgGradient = 8;
-constexpr int kIbadOverlap = 16;
+/// MOSFLM OVRLFIT: a saturated pixel under the peak. Aimless reports bit
+/// 16 as "Profile-fitted overloads".
+constexpr int kIbadOverload = 16;
 constexpr int kIbadEdge = 32;
 constexpr int kIbadFewBg = 64;
 constexpr int kOmitOffDetector = 128;
-/// Overloaded (saturated) pixel under the peak.
-constexpr int kIbadOverload = 256;
+/// Kept on the per-frame row so the mosaicity sample sees the peak.
+/// sum_partial_slices strips these slices; Aimless never sees the bit.
+constexpr int kFlagSpatialOverlap = 512;
+/// MOSFLM default PKRAT (``control.f``): √(Σ residual² / counting variance).
+constexpr double kPkratioLimit = 5.0;
+constexpr double kNegProfileSigma = 5.0;
 
 /// Rotation about the predictor spindle (+X), same sense as
 /// :class:`ReflectionPredictor`.
@@ -38,11 +47,31 @@ Eigen::Matrix3d rotation_about_x_deg(double phi_deg) {
     return R;
 }
 
-float encode_bgpkratios(double bgrat, double pkrat) {
-    const int ia =
-        std::min(99, static_cast<int>(std::lround(bgrat * 10.0))) +
-        static_cast<int>(std::lround(pkrat * 100.0)) * 100;
-    return static_cast<float>(ia);
+/// MOSFLM ``GOODFIT`` packing (PROCESS, ``unoptimizable.f``):
+/// ``INT(MIN(BGRATIO·10, 99)) + NINT(PKRATIO·100)·100 + gradient``, the
+/// gradient (< 1) in the fraction. Aimless/Pointless unpack it the same way.
+float encode_bgpkratios(double bgratio, double pkratio, double gradient) {
+    const int ia = static_cast<int>(std::min(std::max(bgratio, 0.0) * 10.0, 99.0)) +
+                   static_cast<int>(std::lround(std::max(pkratio, 0.0) * 100.0)) * 100;
+    return static_cast<float>(static_cast<double>(ia) + std::clamp(gradient, 0.0, 0.99));
+}
+
+/// MOSFLM BGRATIO: background RMS about its plane over the counting-statistics
+/// value, ``RMSBG / √(GAIN·BGND/TPEAK)`` (gain 1: photon counts). A zero or
+/// negative background is taken as 0.01 under the whole peak, as MOSFLM does.
+double background_ratio(const MeasObservation& m) {
+    const int n_peak = std::max(1, m.npix_peak);
+    const double per_pixel = m.bg_c > 0.0 ? m.bg_c : 0.01 / static_cast<double>(n_peak);
+    return m.bg_rms / std::sqrt(per_pixel);
+}
+
+/// MOSFLM background gradient: ``max(|A/C|, |B/C|)`` per pixel, capped at
+/// 0.99; 0 without a positive background level.
+double background_gradient(const MeasObservation& m) {
+    if (!(m.bg_c > 0.0)) {
+        return 0.0;
+    }
+    return std::min(0.99, std::max(std::fabs(m.bg_a / m.bg_c), std::fabs(m.bg_b / m.bg_c)));
 }
 
 /// Add one strong slice to ``log``: background-subtracted pixels around the
@@ -401,17 +430,24 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
             continue;
         }
 
-        int ibad = 0;
         const ProfileObservation* po = nullptr;
         if (request.use_profile && i < out.profile_observations.size()) {
             po = &out.profile_observations[i];
-            if (po->overlapped) {
-                ibad |= kIbadOverlap;
-            }
-            if (po->pkratio > 3.5) {
-                ibad |= kIbadPkratio;
-            }
-            if (po->profile_ok && po->profile_intensity < 0.0) {
+        }
+        // A neighbour inside the measurement box mixes the two intensities.
+        // The row is kept with an internal bit so the mosaicity sample can
+        // see the peak frame; the summed MTZ drops these slices.
+        const bool overlapped =
+            po != nullptr
+                ? po->overlapped
+                : (i < out.meas_observations.size() &&
+                   out.meas_observations[i].overlapped);
+
+        int ibad = 0;
+        if (po != nullptr) {
+            if (po->profile_ok && po->profile_sigma > 0.0 &&
+                po->profile_intensity <
+                    -kNegProfileSigma * po->profile_sigma) {
                 ibad |= kIbadNegProfile;
             }
             // Non-flat background: many rim pixels rejected. Relative to the
@@ -427,14 +463,14 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
             }
         } else if (i < out.meas_observations.size()) {
             const auto& m = out.meas_observations[i];
-            if (m.overlapped) {
-                ibad |= kIbadOverlap;
-            }
             if (m.n_bg_rejected > std::max(8, m.npix_bg / 10)) {
                 ibad |= kIbadBgratio;
             }
             if (m.npix_bg < 4) {
                 ibad |= kIbadFewBg;
+            }
+            if (m.n_overload > 0) {
+                ibad |= kIbadOverload;
             }
         }
 
@@ -467,12 +503,6 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
             row.sigipr = static_cast<float>(
                 po->profile_ok ? po->profile_sigma : po->summation_sigma
             );
-            const double bgrat =
-                po->npix_bg > 0
-                    ? static_cast<double>(po->n_bg_rejected) /
-                          static_cast<double>(po->npix_bg)
-                    : 0.0;
-            row.bgpkratios = encode_bgpkratios(bgrat, po->pkratio);
         } else {
             row.ipr = row.intensity;
             row.sigipr = row.sigma;
@@ -484,8 +514,8 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         const double mid =
             rocking ? pm.phi_calc : 0.5 * (pm.phi_begin + pm.phi_end);
         if (rocking) {
-            // One slice of a rocking curve: summed across frames later
-            // (sum_partial_slices), so no 1/FRACTIONCALC scaling here.
+            // mosaic_spread_deg is σ_M here: width = 6 σφ = 6 σ_M / ζ.
+            // The non-rocking branch below still treats it as a φ width.
             row.rot = static_cast<float>(pm.phi_calc);
             row.width = static_cast<float>(pm.phi_end - pm.phi_begin);
             row.fractioncalc = static_cast<float>(pm.fraction);
@@ -674,8 +704,30 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
             ));
         }
 
+        // BGPKRATIOS, as MOSFLM: PKRATIO only for a fully recorded spot with
+        // no overloaded pixel (0 for partials, so FLAG bit 2 never rejects a
+        // partial slice), BGRATIO and the gradient from the background plane.
+        const MeasObservation* mo =
+            po != nullptr ? static_cast<const MeasObservation*>(po)
+            : i < out.meas_observations.size() ? &out.meas_observations[i]
+                                               : nullptr;
+        if (mo != nullptr) {
+            const bool full_fit = po != nullptr && po->profile_ok && row.mpart == 0 && po->n_overload == 0;
+            const double pkratio = full_fit ? po->profile_gof : 0.0;
+            if (pkratio > kPkratioLimit) {
+                ibad |= kIbadPkratio;
+            }
+            row.bgpkratios = encode_bgpkratios(background_ratio(*mo), pkratio, background_gradient(*mo));
+        }
+
         // FLAG: 0 good; else IBAD bits (Aimless rejects non-zero by default).
+        // Bit 4 is I_prf < −5σ. Bit 2 is PKRATIO above 5 on a full. Bit 16
+        // is a saturated peak pixel. Bit 512 marks a spatial overlap for the
+        // in-memory mosaicity sample and is stripped by the partial sum.
         row.flag = ibad;
+        if (overlapped) {
+            row.flag |= kFlagSpatialOverlap;
+        }
 
         // ASUPUT-style ASU packing for output indices.
         crystal::MtzAdapter::reduce_to_asu(
@@ -700,12 +752,13 @@ void ProcessPipeline::write_mtz(
     const std::filesystem::path& path,
     const crystal::CrystalMetadata& crystal,
     const ProcessResult& result,
-    double wavelength_A
+    double wavelength_A,
+    bool reindex_to_asu
 ) {
     if (!result.mosflm_reflections.empty()) {
         crystal::MtzAdapter::write_mosflm(
             path, crystal, result.mosflm_reflections, wavelength_A,
-            result.batch_scans
+            result.batch_scans, reindex_to_asu
         );
     } else {
         crystal::MtzAdapter::write_simple(

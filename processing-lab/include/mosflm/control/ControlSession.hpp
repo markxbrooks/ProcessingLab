@@ -3,6 +3,7 @@
 #include "mosflm/diffraction/Defpix.hpp"
 #include "mosflm/diffraction/ProcessPipeline.hpp"
 #include "mosflm/diffraction/Strategy.hpp"
+#include "mosflm/diffraction/SystematicAbsences.hpp"
 #include "mosflm/geometry/UnitCell.hpp"
 #include "mosflm/image/DiffractionImage.hpp"
 #include "mosflm/io/RunStep.hpp"
@@ -53,8 +54,10 @@ struct FindSpotsControlSettings {
     int range_first{0};
     int range_last{0};
     bool multiframe{false};
-    /// ``≤ 0`` (default): keep per-frame spots for DPS; set ``MERGE_XY`` to cluster.
-    double merge_xy_mm{0.0};
+    /// Merge a reflection's per-frame spots within this distance (mm) into
+    /// one 3D spot (``MERGE_XY``); ``< 0`` (default) is 2.5 pixels, ``0``
+    /// keeps every per-frame spot at its frame's centre φ.
+    double merge_xy_mm{-1.0};
     double merge_phi_tol_deg{0.5};
     int min_frames{1};
     double phi_start_deg{0.0};
@@ -111,6 +114,9 @@ struct ControlState {
     double dmin_A{0.0};
     bool dmin_explicit{false};
     double dmax_A{200.0};
+    /// Set by ``DMAX`` / two-value ``RESOLUTION``. Without it AUTOINDEX
+    /// estimates the largest cell edge from the spots (DIALS max_cell).
+    bool dmax_explicit{false};
     /// Predictor φ sample step (degrees); 0.025 matches known_indexed_insulin.
     double phi_step_deg{0.025};
     /// Detector fiducials (neutral by default; insulin oracle via CONTROL
@@ -174,6 +180,11 @@ struct ControlState {
     std::filesystem::path image_path;  ///< ``IMAGE`` keyword if set
     /// Output MTZ path (``HKLOUT`` keyword or CLI override).
     std::filesystem::path hklout{"process.mtz"};
+    /// CORRECT output and the complete integrated rows retained for that step.
+    std::filesystem::path correct_mtz{"correct.mtz"};
+    std::filesystem::path correct_log{"correct.log"};
+    std::vector<crystal::MosflmReflection> last_integrated_reflections;
+    std::vector<crystal::BatchScan> last_integrated_scans;
     /// Optional GXPARM.XDS write path (``XPARMOUT``).
     std::filesystem::path xparm_out;
     bool has_xparm_out{false};
@@ -229,6 +240,8 @@ struct ControlState {
     std::size_t autoindex_n_spots{0};
     /// Fraction of I/σ-filtered spots indexed by the chosen AMAT (0–1).
     double autoindex_indexed_frac{0.0};
+    /// Spots indexed by the chosen AMAT (the numerator of the fraction).
+    std::size_t autoindex_n_indexed{0};
     /// RMS fractional HKL residual for indexed spots.
     double autoindex_rmsd_hkl{0.0};
     /// Every lattice solution AUTOINDEX considered, best first.
@@ -247,6 +260,10 @@ struct ControlState {
 
     bool strategy_pending{false};
     bool strategy_done{false};
+    /// Pending post-integration symmetry correction/diagnostics (CONTROL CORRECT).
+    bool correct_pending{false};
+    bool correct_done{false};
+    bool correct_applied{false};
     /// STRATEGY: target completeness, anomalous, ROTATE, φ step.
     diffraction::StrategySettings strategy{};
     /// ``STRATEGY FRAMES first last``: choose within these collected frames
@@ -282,6 +299,11 @@ struct DefpixSummary {
     std::size_t shaded{0};
     std::size_t defective{0};
     std::size_t hot{0};
+    std::size_t halo{0};          ///< Pixels inside the beam halo.
+    double halo_radius_px{0.0};   ///< 0: no halo found.
+    /// Integration's low-resolution limit just outside the halo (Å); 0 if
+    /// none, or if DMAX / RESOLUTION set it.
+    double halo_dmax_A{0.0};
     int shadow_block_px{0};  ///< 0: shadows / defects not looked for.
     /// Defective / hot pixels were not looked for: the frames span too
     /// little rotation to tell a pixel from a spot.
@@ -290,14 +312,43 @@ struct DefpixSummary {
 };
 
 /// Outcome of one ``GO`` / ``RUN``.
+/// What one AUTOINDEX GO produced, captured as it finished. CELLFIX and
+/// post-refinement later change :class:`ControlState`'s cell and matrix;
+/// this keeps the indexing solution itself.
+struct AutoindexReport {
+    /// Cell of the chosen solution, before any CELLFIX symmetrisation.
+    UnitCell cell{};
+    /// MOSFLM A-matrix: rows are lab X, Y, Z; columns are λ·a*, λ·b*, λ·c*
+    /// (dimensionless), so ``A / λ`` maps hkl to reciprocal space in Å⁻¹.
+    Eigen::Matrix3d amat{Eigen::Matrix3d::Identity()};
+    /// Wavelength ``amat`` is scaled by (Å).
+    double wavelength_A{0.0};
+    /// DPS Bravais lattice id of the chosen solution, e.g. ``"tP"``.
+    std::string lattice_system;
+    /// DPS lattice character (1–44) of the chosen solution.
+    int lattice_character{0};
+    /// Spots given to the indexer (after the I/σ cut).
+    std::size_t n_spots_used{0};
+    /// Spots whose hkl all lie within HKLDEV of integers under ``amat``.
+    std::size_t n_indexed{0};
+    /// ``n_indexed / n_spots_used``.
+    double indexed_frac{0.0};
+    /// √(Σ (hkl − nearest integer)² / (3 n_indexed)) over the indexed spots:
+    /// RMS deviation per index, in fractional-index units.
+    double rmsd_hkl{0.0};
+};
+
 struct ControlGoResult {
     bool ran_process{false};
     bool ran_autoindex{false};
     bool ran_findspots{false};
     bool ran_strategy{false};
+    bool ran_correct{false};
     diffraction::ProcessResult process{};
     crystal::CrystalMetadata crystal{};
     std::filesystem::path image_used{};
+    /// The indexing solution (set when ``ran_autoindex``).
+    std::optional<AutoindexReport> autoindex;
     /// Inclusive PROCESS image range actually integrated this GO.
     int process_first{0};
     int process_last{0};
@@ -305,6 +356,9 @@ struct ControlGoResult {
     std::optional<DefpixSummary> defpix;
     /// What STRATEGY found (empty unless ``ran_strategy``).
     std::optional<diffraction::StrategyResult> strategy;
+    std::optional<diffraction::AbsenceAnalysis> correction;
+    std::filesystem::path correction_mtz;
+    std::filesystem::path correction_log;
     std::string message;
 };
 
@@ -413,6 +467,11 @@ private:
     /// DEFPIX trusted mask of the running PROCESS (row-major, 1 = use).
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask_;
     int defpix_width_{0};
+    /// Low-resolution limit (Å) DEFPIX set just outside the beam halo; 0 if none.
+    double halo_dmax_A_{0.0};
+    /// Integration's low-resolution limit: DMAX / RESOLUTION if given,
+    /// otherwise the tighter of the default and the halo's.
+    [[nodiscard]] double integration_dmax_A() const;
 
     /// Run DEFPIX on frames ``first``…``last`` (``osc_deg`` each) and keep
     /// its mask.

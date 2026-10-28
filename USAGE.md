@@ -30,8 +30,8 @@ ProcessingLab run --image /data/sweep_0001.cbf --range 1:180 \
     --xds-inp /data/XDS.INP --output-dir results/lysozyme
 ```
 
-`run` finds spots, autoindexes and integrates each sweep without a CONTROL
-script. The image headers supply the experiment metadata; XDS.INP and
+`run` finds spots, autoindexes, integrates and runs `CORRECT` on each sweep
+without a CONTROL script. The image headers supply the experiment metadata; XDS.INP and
 `.xinfo` override or add to it.
 
 | Option | Role |
@@ -255,14 +255,16 @@ OpenMP workers: CONTROL `NPROC n` (aliases `THREADS` / `NTHREADS`), or the
 
 | Format | How to point at it |
 | ------ | ------------------ |
-| HDF5 / NeXus Eiger master (`*_master.h5`, `.nxs`) | `--image master.h5`. Frame numbers are indices in the master. Keep `data_*.h5` beside it. |
+| HDF5 / NeXus Eiger master (`*_master.h5`, `.nxs`) | `--image master.h5`. Frame numbers are indices in the master. Keep `data_*.h5` beside it. Reads DECTRIS `data_NNNNNN` blocks or a single NXmx `data` dataset (virtual datasets too), applies `pixel_mask`, and scales pixel size and distance by their `units`. Reader adapted in part from Diamond's durin ([third_party/durin/](third_party/durin/README.md)). |
 | miniCBF / CBF | `DIRECTORY` + `TEMPLATE` with `#` placeholders, e.g. `sweep_####.cbf`. |
 | SMV (ADSC) | Same `DIRECTORY` / `TEMPLATE` / `--image` pattern. Read as MOSFLM does: `XDET` runs along the file's slow axis (DIALS `XDET` is the fast axis). |
 
 For multi-frame CBF/SMV (`FINDSPOTS … MULTIFRAME`), each frame is read from
 the `--image` file's sibling with that frame number (same zero padding), else
 from `TEMPLATE`; it is an error if neither exists. HDF5 masters are fine as a
-single `--image`.
+single `--image`. A reflection seen on several frames becomes one spot at its
+intensity-weighted position and φ (`MERGE_XY 0` keeps one spot per frame;
+see `docs/XDS_BRIDGE.md`).
 
 Geometry not set in CONTROL is filled from the image header on first read
 (distance, wavelength, beam, pixel size).
@@ -292,6 +294,23 @@ EXIT
 it and writes `XPARM.XDS`; `GO` after `PROCESS` integrates and writes MTZ /
 `GXPARM.XDS`.
 
+Without `DMAX` (or a two-value `RESOLUTION`), `AUTOINDEX` sets the largest
+cell edge it searches for as DIALS `find_max_cell` does. With a `CELL`, it is
+1.3 × the longest edge. Otherwise it is estimated from the spots:
+
+1. Repeats of a reflection on adjacent frames (within 3 px and 0.5°) are
+   merged into one centroid.
+2. Reflections at hexagonal-ice ring resolutions (±0.002 Å⁻² in 1/d²) and
+   overlapping reflections are dropped.
+3. Within 45° blocks of φ, and separately on each side of the rotation axis,
+   each reciprocal-lattice point's nearest neighbour gives a direct-space
+   distance.
+4. The distances are histogrammed (about 5 per bin, longest 1% dropped), and
+   1.3 × the far edge of the last bin above 25% of the tallest is the estimate.
+
+Either way it only raises the 200 Å default. It is
+logged as `AUTOINDEX: nearest-neighbour max cell … → DMAX …`.
+
 ### Geometry and crystal
 
 | Keyword | Meaning |
@@ -317,7 +336,7 @@ it and writes `XPARM.XDS`; `GO` after `PROCESS` integrates and writes MTZ /
 | `TEMPLATE` | Multi-frame basename with `#` digits (`76c1b_1_####.cbf`). |
 | `PROCESS first TO last [START φ] [ANGLE Δφ]` | Frames to integrate. `START`/`ANGLE` override header φ. |
 | `DMIN` / `DMAX` / `RESOLUTION` | Predictor resolution limits (Å). Unset `DMIN` uses the farthest inset detector corner. An explicit value overrides that. |
-| `REFINE ALL` or `REFINE ORIENTATION CELL DISTANCE BEAM TILT` (any subset) | Parameters positional refinement may change during PROCESS. Default `ALL`; `--xparm` sets `ORIENTATION` (as XDS INTEGRATE; the imported cell and detector are kept). |
+| `REFINE ALL` or `REFINE ORIENTATION CELL DISTANCE BEAM TILT` (any subset) | Parameters positional refinement may change during PROCESS. Default `ALL`; `--xparm` sets `ORIENTATION` (as XDS INTEGRATE; the imported cell and detector are kept). See [Geometry refinement during PROCESS](#geometry-refinement-during-process) for which are refined when. |
 | `INVERTX ON\|OFF` | Handedness of a supplied `MATRIX`: `ON` (default) for MOSFLM/ADSC matrices, `OFF` for ProcessingLab or XDS-frame matrices (`--xparm` sets it). |
 | `PHI_OFFSET` | Added to every frame’s φ. |
 
@@ -369,6 +388,27 @@ STRATEGY COMPLETENESS 99 FRAMES 1 1800
 GO
 ```
 
+### Symmetry correction (`RunStep.CORRECT`)
+
+After `PROCESS` has integrated a sweep, `CORRECT` screens axial intensities
+for screw-axis periodicity and, for tetragonal data, checks the additional
+twofold operators against measured intensities. It recognizes the
+P 41 21 2 / P 43 21 2 axial signature, applies P 41 21 2 by convention, and
+writes a reindexed `correct.mtz`, leaving `process.mtz` as the integration
+output. `correct.log` repeats PROCESS's resolution-bin table (completeness,
+R-factors, CC(1/2)) with observations merged and absences removed in the
+corrected space group. The opposite enantiomorph cannot be distinguished
+from these data alone. Other crystal systems currently get axis scores but no
+automatic space-group promotion. The correction is a hypothesis for later
+validation; it does not repeat integration.
+
+```text
+PROCESS 1 TO 900
+GO
+CORRECT
+GO
+```
+
 ### Integration
 
 | Keyword | Meaning |
@@ -384,6 +424,29 @@ GO
 | `POSTREFINE [PERIOD n] \| OFF` | Misset refine every *n* frames (default period 25). |
 | `WIDEN_EWALD ON\|OFF` | Widen Ewald with mosaic (PROCESS default OFF). |
 | `NMASKS nx ny` | Standard-profile detector bins. |
+
+### Geometry refinement during PROCESS
+
+Positional refinement fits the predicted spot positions, and where observed
+the φ centroids, to strong reflections. Which parameters move depends on how
+much rotation the observations cover:
+
+- **Pre-refinement** (two cycles on the first block, before any frame is
+  kept): everything `REFINE` allows.
+- **Each block** (`POSTREFINE PERIOD`, 25 frames): the misset, the beam and
+  the distance only, as XDS INTEGRATE does by default. Over a few degrees the
+  spot radii fix only distance ÷ cell, and tilt/twist trades with the misset,
+  so a free cell and detector wandered together from block to block (on
+  76c1b distance 385 → 392 mm, c 71.8 → 74.5 Å) and pulled the predicted φ
+  off the spots. If a block's step exceeds the safety caps, it is retried
+  with the misset and beam alone, so the crystal is still followed.
+- **The sweep so far** (every 4 blocks, once 15° are covered): the cell, the
+  misset and tilt/twist against up to 400 observations from every block,
+  pooled — like XDS CORRECT, from a rotation range wide enough to fix the
+  cell's shape.
+
+Each `POSITIONAL REFINE` line gives the residual split into detector
+(`xy`, px, with its mean offset) and φ (degrees).
 
 ### Untrusted pixels (DEFPIX)
 
@@ -406,6 +469,7 @@ reflection with one under its peak is rejected.
 | `DEFPIX VALUE_RANGE lo hi` | A block's background relative to its resolution ring, ×10000 (default 7000 30000, as XDS). |
 | `DEFPIX SHADOWS ON\|OFF` | Look for shaded regions (default ON). |
 | `DEFPIX DEFECTS ON\|OFF` | Look for defective and hot pixels (default ON). |
+| `DEFPIX HALO ON\|OFF` | Look for the beam halo (default ON). |
 | `DEFPIX FILE name\|OFF` | Control image (default `defpix.cbf`). |
 
 Several `DEFPIX` options can share a line (`DEFPIX FRAMES 20 SHADOWS OFF`).
@@ -420,6 +484,24 @@ DEFPIX ignores:
   (stuck), or in two or more and near background in the rest (flickering).
 - **Hot** pixels: in every sampled frame at least 10 counts and 20× the
   mean background of their ring.
+- The **beam halo**: where the beam is not fully blocked it flares around
+  the stop, often filling whole rings, so the shaded test (which compares a
+  block with its own ring) cannot see it. DEFPIX bins the background until
+  a smoothing kernel (Gaussian, σ 3 px) holds 100 counts, and takes each
+  ring's normal level as the median of its unshaded pixels, or the lowest
+  such median within 100 px further out. A halo pixel is above 2× that level
+  and its excess in the kernel is at least 5σ of the normal counts; only
+  regions within 15 px of the beam or 18 px of a shaded pixel count.
+  DiffractionLab's beamstop overlay draws the same halo (violet) with the
+  same test. Integration's low-resolution limit then sits 10 px outside the
+  farthest halo pixel (thaumatin: `Low-resolution limit for integration:
+  23.17 Å`), unless `DMAX` or `RESOLUTION` sets the limit. The indexing DMAX
+  is unchanged.
+
+FINDSPOTS (over three or more frames) first runs the shaded and halo tests
+on five of its frames and leaves those pixels, and any untrusted region, out
+of the search: out of the background statistics as well as the peaks, so
+the flare neither becomes spots nor raises the threshold.
 
 Defective and hot pixels are only looked for when the frames span at least
 5°: over a shorter range a low-resolution spot can stay bright, or
