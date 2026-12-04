@@ -56,6 +56,14 @@ struct PositionalRefinementSettings {
     double max_beam_shift_mm{1.0};
     double max_metric_frac{0.03};
     double max_tilt_twist_mrad{30.0};
+    /// Reject a fit whose final residual exceeds this, however much it
+    /// improved on the starting geometry. The parameter caps above bound how
+    /// far the model may move; this bounds how well it must end up fitting.
+    /// A fit that still misses the spots by more than a peak box half-width
+    /// is not a refinement, and applying it mis-integrates every frame until
+    /// the next update. Infinity (the default) keeps the relative-improvement
+    /// behaviour for callers that have no better geometry to fall back on.
+    double max_accept_rms_px{std::numeric_limits<double>::infinity()};
     /// φ residual weight: 1° of φ error counts as this many pixels.
     double phi_weight_px_per_deg{10.0};
 };
@@ -82,6 +90,11 @@ struct PositionalRefinementResult {
     /// offset between the prediction and the measured centroids.
     double mean_dx_px{};
     double mean_dy_px{};
+    /// How far this update moves the predicted centroids (rms px over the
+    /// used observations). Reported, not limited: a correction from a poor
+    /// starting geometry is legitimately large, and what matters is the
+    /// residual it ends on, which ``max_accept_rms_px`` bounds.
+    double predicted_shift_px{};
     std::size_t n_input{};
     std::size_t n_used{};
     /// Why ``ok`` is false (empty when ok).

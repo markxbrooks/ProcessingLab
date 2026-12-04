@@ -875,6 +875,9 @@ void ControlSession::apply_keyword(
     if (key == "REFINE") {
         // REFINE ALL | NONE | any of ORIENTATION CELL DISTANCE BEAM TILT:
         // the parameters positional refinement may change during PROCESS.
+        // SWEEPLIVE additionally restores sweep-wide updates to the live
+        // geometry during streaming; ALL does not imply it, because it says
+        // which parameters may move, not when an update may be applied.
         if (args.empty()) {
             throw std::invalid_argument(
                 "CONTROL REFINE needs ALL, NONE or ORIENTATION/CELL/DISTANCE/BEAM/TILT"
@@ -886,6 +889,7 @@ void ControlSession::apply_keyword(
         bool distance = false;
         bool beam = false;
         bool tilt = false;
+        bool sweeplive = false;
         for (const auto& a : args) {
             const std::string w = upper(a);
             if (w == "ALL") {
@@ -902,6 +906,8 @@ void ControlSession::apply_keyword(
                 beam = true;
             } else if (w == "TILT" || w == "TWIST" || w == "TILT/TWIST") {
                 tilt = true;
+            } else if (w == "SWEEPLIVE") {
+                sweeplive = true;
             } else {
                 throw std::invalid_argument("CONTROL REFINE: unknown '" + a + "'");
             }
@@ -911,6 +917,7 @@ void ControlSession::apply_keyword(
         state_.refine_distance = all || distance;
         state_.refine_beam = all || beam;
         state_.refine_tilt_twist = all || tilt;
+        state_.refine_sweep_live = sweeplive;
         return;
     }
     if (key == "INVERTX") {
@@ -1342,6 +1349,16 @@ bool refine_geometry_positional(
         state.refine_distance && (scope == RefineScope::Global || scope == RefineScope::Block);
     settings.refine_beam = state.refine_beam && scope != RefineScope::Sweep;
     settings.refine_tilt_twist = state.refine_tilt_twist && wide;
+    // Global runs before any frame is integrated and there is no better
+    // geometry to keep, so it is judged on improvement alone (it starts from
+    // the indexing solution and legitimately comes down from several px).
+    // Every later scope updates a geometry that already predicts spots to
+    // ~0.5 px, so a fit is only worth applying if it still fits afterwards:
+    // the peak box is ±3 px, and a geometry accepted at a larger residual
+    // mis-integrates every frame until the next update.
+    if (scope != RefineScope::Global) {
+        settings.max_accept_rms_px = state.refine_accept_rms_px;
+    }
     const auto res = refinement::PositionalRefiner{}.refine(
         orient, sg, lam, det, image_beam_x_mm, image_beam_y_mm, obs, settings
     );
@@ -1351,8 +1368,12 @@ bool refine_geometry_positional(
     if (!res.ok) {
         std::cout << " rms0=" << res.rms_initial_px << " px (not applied: "
                   << res.reason << ")\n";
-        // A block that moves too far may still be followed in orientation.
-        if (scope == RefineScope::Block && res.reason.starts_with("change exceeds caps")) {
+        // A block that moves too far, or lands on too large a residual with
+        // the cell and tilt/twist free, may still be followed with fewer
+        // parameters.
+        if (scope == RefineScope::Block &&
+            (res.reason.starts_with("change exceeds caps") ||
+             res.reason.starts_with("residual "))) {
             return refine_geometry_positional(
                 state, obs, det, image_beam_x_mm, image_beam_y_mm, label, RefineScope::Orientation
             );
@@ -1361,7 +1382,8 @@ bool refine_geometry_positional(
     }
     std::cout << " rms=" << res.rms_initial_px << "→" << res.rms_px << " (xy " << std::setprecision(2)
               << res.rms_xy_px << " px, mean " << res.mean_dx_px << "," << res.mean_dy_px << " px, φ "
-              << res.rms_phi_deg << "°)" << std::setprecision(3)
+              << res.rms_phi_deg << "°, moved " << res.predicted_shift_px << " px)"
+              << std::setprecision(3)
               << " DISTANCE " << det.distance_mm << "→" << res.distance_mm
               << " BEAM " << res.beam_x_mm << " " << res.beam_y_mm
               << " TILT/TWIST " << std::setprecision(2) << res.tilt_mrad << "/"
@@ -3380,13 +3402,27 @@ ControlGoResult ControlSession::go(
                         RefineScope::Block
                     );
                     // Pool an even sample of the block for the sweep's cell.
-                    const std::size_t stride = posref_obs.size() / k_sweep_per_block + 1;
-                    for (std::size_t j = 0; j < posref_obs.size(); j += stride) {
-                        sweep_obs.push_back(posref_obs[j]);
+                    if (state_.refine_sweep_live) {
+                        const std::size_t stride =
+                            posref_obs.size() / k_sweep_per_block + 1;
+                        for (std::size_t j = 0; j < posref_obs.size(); j += stride) {
+                            sweep_obs.push_back(posref_obs[j]);
+                        }
                     }
                     posref_obs.clear();
                     const double span_deg = (frame - first + 1) * osc_log;
-                    if (state_.refine_cell && ++blocks_refined % k_sweep_every_blocks == 0 &&
+                    // Sweep-wide updates are not applied while frames are
+                    // still streaming. The sweep pool spans the whole
+                    // rotation range, which no single static orientation can
+                    // fit, so the fit lands far above the block residual
+                    // (thaumatin: 5.9-8.4 px against the blocks' 0.45 px) and
+                    // the next block was integrated with predictions several
+                    // px off -- a 7x7 peak box misses the spot entirely.
+                    // The block refinements already track the cell: on
+                    // thaumatin they hold 57.930 A against XDS's 57.929 A,
+                    // which the sweep fit used to drag to 57.879 A.
+                    if (state_.refine_sweep_live && state_.refine_cell &&
+                        ++blocks_refined % k_sweep_every_blocks == 0 &&
                         span_deg >= k_sweep_min_span_deg) {
                         refine_geometry_positional(
                             state_, sweep_obs, outc.result.detector,

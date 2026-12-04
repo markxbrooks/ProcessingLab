@@ -811,8 +811,24 @@ bool read_frame_chunk(
             nbytes > 0) {
             raw.chunk.resize(static_cast<std::size_t>(nbytes));
             std::uint32_t skipped = 0;
-            if (H5Dread_chunk(data, H5P_DEFAULT, offset, &skipped,
-                              raw.chunk.data()) >= 0) {
+#if H5_VERSION_GE(2, 0, 0)
+            // HDF5 2.0 retired the 5-argument H5Dread_chunk in favour of
+            // H5Dread_chunk2, which takes the buffer's allocated size and
+            // refuses to overrun it. raw.chunk was sized from
+            // H5Dget_chunk_storage_size, i.e. the chunk's exact on-disk
+            // size, so it is always sufficient; on return buf_size holds
+            // the byte count actually needed.
+            std::size_t buf_size = raw.chunk.size();
+            const herr_t chunk_rc = H5Dread_chunk2(
+                data, H5P_DEFAULT, offset, &skipped, raw.chunk.data(),
+                &buf_size
+            );
+#else
+            const herr_t chunk_rc = H5Dread_chunk(
+                data, H5P_DEFAULT, offset, &skipped, raw.chunk.data()
+            );
+#endif
+            if (chunk_rc >= 0) {
                 // Filter-mask bit 0 set: this chunk was stored unfiltered.
                 if ((skipped & UINT32_C(0x00000001)) != 0) {
                     raw.lz4 = false;

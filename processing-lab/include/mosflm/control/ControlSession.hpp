@@ -158,6 +158,18 @@ struct ControlState {
     bool refine_distance{true};
     bool refine_beam{true};
     bool refine_tilt_twist{true};
+    /// Largest residual (px) at which a block or sweep refinement may be
+    /// applied to the live geometry. Block fits reach 0.45-0.55 px on good
+    /// data and the peak box is +/-3 px, so a fit accepted above this still
+    /// misses the spots and mis-integrates frames until the next update.
+    double refine_accept_rms_px{1.5};
+    /// Apply RefineScope::Sweep updates while frames are still streaming.
+    /// Off by default: the sweep pool spans the whole rotation range and a
+    /// single static orientation cannot fit it, so the fit lands far above
+    /// the block residual and the next block is integrated with predictions
+    /// several px off. The wide-phi cell is refined once the sweep is
+    /// complete instead (CONTROL ``REFINE SWEEPLIVE`` to restore).
+    bool refine_sweep_live{false};
     /// OpenMP worker count for MULTIFRAME FINDSPOTS / PROCESS (CONTROL
     /// ``NPROC``). Default from ``PROCESSINGLAB_NPROC`` or hardware.
     int nproc{mosflm::util::default_nproc()};

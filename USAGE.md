@@ -337,6 +337,7 @@ logged as `AUTOINDEX: nearest-neighbour max cell … → DMAX …`.
 | `PROCESS first TO last [START φ] [ANGLE Δφ]` | Frames to integrate. `START`/`ANGLE` override header φ. |
 | `DMIN` / `DMAX` / `RESOLUTION` | Predictor resolution limits (Å). Unset `DMIN` uses the farthest inset detector corner. An explicit value overrides that. |
 | `REFINE ALL` or `REFINE ORIENTATION CELL DISTANCE BEAM TILT` (any subset) | Parameters positional refinement may change during PROCESS. Default `ALL`; `--xparm` sets `ORIENTATION` (as XDS INTEGRATE; the imported cell and detector are kept). See [Geometry refinement during PROCESS](#geometry-refinement-during-process) for which are refined when. |
+| `REFINE … SWEEPLIVE` | Also apply sweep-wide updates to the live geometry while frames stream. Off by default, and `ALL` does not imply it: it says *when* an update is applied, not which parameters may move. See [Geometry refinement during PROCESS](#geometry-refinement-during-process). |
 | `INVERTX ON\|OFF` | Handedness of a supplied `MATRIX`: `ON` (default) for MOSFLM/ADSC matrices, `OFF` for ProcessingLab or XDS-frame matrices (`--xparm` sets it). |
 | `PHI_OFFSET` | Added to every frame’s φ. |
 
@@ -440,13 +441,40 @@ much rotation the observations cover:
   76c1b distance 385 → 392 mm, c 71.8 → 74.5 Å) and pulled the predicted φ
   off the spots. If a block's step exceeds the safety caps, it is retried
   with the misset and beam alone, so the crystal is still followed.
-- **The sweep so far** (every 4 blocks, once 15° are covered): the cell, the
-  misset and tilt/twist against up to 400 observations from every block,
-  pooled — like XDS CORRECT, from a rotation range wide enough to fix the
-  cell's shape.
+- **The sweep so far** (`REFINE SWEEPLIVE`, off by default): the cell, the
+  misset and tilt/twist against up to 400 observations pooled from every
+  block — like XDS CORRECT, from a rotation range wide enough to fix the
+  cell's shape. This is **not applied during streaming** by default. The
+  pooled observations span the whole rotation range, and a crystal that has
+  drifted cannot be fitted by any single static orientation, so the fit lands
+  far above the per-block residual (on thaumatin 5.9–8.4 px against the
+  blocks' 0.45 px). Applying it left the following block predicting spots
+  several px off — more than the peak box half-width — so those frames
+  integrated as background until the next block refinement pulled the
+  geometry back. The block refinements track the cell well enough on their
+  own: on thaumatin they hold 57.930 Å against XDS's 57.929 Å, which the
+  sweep fit used to drag to 57.879 Å.
 
 Each `POSITIONAL REFINE` line gives the residual split into detector
 (`xy`, px, with its mean offset) and φ (degrees).
+
+An update is applied only if it improves the residual **and** ends on a small
+enough one, so that a refinement which improves without converging cannot be
+committed to a geometry that already works:
+
+| Limit | Default | Meaning |
+| ----- | ------- | ------- |
+| Acceptance residual | 1.5 px | Largest final residual at which a block or sweep update may be applied. Blocks reach 0.45–0.55 px on good data and the peak box is ±3 px. |
+
+The limit is left open for the pre-refinement, which starts from the indexing
+solution with nothing better to fall back on; it applies to every later
+update. A refused update prints `(not applied: …)` with the measured value,
+and a refused block is retried with the misset and beam alone.
+
+Each applied update also reports how far it **moved** the predicted centroids
+(`moved … px`). That is a diagnostic, not a limit: a large correction from a
+poor starting geometry is legitimate, and what decides whether a fit is
+trustworthy is the residual it ends on, not the distance it travelled.
 
 ### Untrusted pixels (DEFPIX)
 

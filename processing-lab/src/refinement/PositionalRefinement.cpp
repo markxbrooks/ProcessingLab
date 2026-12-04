@@ -169,6 +169,44 @@ double rms_of(const Eigen::VectorXd& r, const std::vector<char>& use) {
     return n > 0 ? std::sqrt(r.squaredNorm() / static_cast<double>(n)) : 0.0;
 }
 
+/// How far the predicted centroids move between ``p_from`` and ``p_to``
+/// (rms px over the used observations).
+///
+/// The observed centroids cancel in the difference of the two residual
+/// vectors, so this is the displacement of the predictions alone. Weights
+/// and the φ component are dropped: the question is how far the spots move
+/// on the detector, in pixels.
+double predicted_shift_rms_px(
+    const Model& model,
+    const Eigen::VectorXd& p_from,
+    const Eigen::VectorXd& p_to,
+    double wavelength_A,
+    const DetectorGeometry& det,
+    const std::vector<PositionalObservation>& obs,
+    const std::vector<char>& use
+) {
+    std::vector<PositionalObservation> plain(obs);
+    for (auto& o : plain) {
+        o.weight = 1.0;
+    }
+    const Eigen::VectorXd a =
+        residuals(model, p_from, wavelength_A, det, plain, use, 1.0);
+    const Eigen::VectorXd b =
+        residuals(model, p_to, wavelength_A, det, plain, use, 1.0);
+    double sum = 0.0;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < obs.size(); ++i) {
+        if (!use[i]) {
+            continue;
+        }
+        const double dx = b(3 * i) - a(3 * i);
+        const double dy = b(3 * i + 1) - a(3 * i + 1);
+        sum += dx * dx + dy * dy;
+        ++n;
+    }
+    return n > 0 ? std::sqrt(sum / static_cast<double>(n)) : 0.0;
+}
+
 }  // namespace
 
 PositionalRefinementResult PositionalRefiner::refine(
@@ -313,6 +351,11 @@ PositionalRefinementResult PositionalRefiner::refine(
         out.n_used = static_cast<std::size_t>(std::count(use.begin(), use.end(), char{1}));
         split_rms(model, p, wavelength_A, detector, observations, use, out.rms_xy_px, out.rms_phi_deg,
                   out.mean_dx_px, out.mean_dy_px);
+        // How far this update moves the predicted spots. Computed before the
+        // rejections below so a refused fit still reports it.
+        out.predicted_shift_px = predicted_shift_rms_px(
+            model, p_start, p, wavelength_A, detector, observations, use
+        );
 
         // Safety caps on the total change.
         const Eigen::VectorXd dpt = p - p_start;
@@ -338,6 +381,17 @@ PositionalRefinementResult PositionalRefiner::refine(
                          ", rms " + std::to_string(rms_of(r, use)) + " px";
             return out;
         }
+        // An improvement is not enough: the fit has to end up fitting. A
+        // residual larger than a peak box half-width means the predictions
+        // still miss the spots, so applying it would mis-integrate every
+        // frame until the next update.
+        if (out.rms_px > settings.max_accept_rms_px) {
+            out.reason = "residual " + std::to_string(out.rms_px) +
+                         " px exceeds the acceptance limit " +
+                         std::to_string(settings.max_accept_rms_px) + " px";
+            return out;
+        }
+
         out.orientation = model.orientation(p);
         out.cell = cell_from_metric_tensor(
             projector.metric_from_coefficients(p.segment(3, model.n_metric))
