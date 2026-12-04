@@ -261,17 +261,48 @@ measurement pass. But `ProcessPipeline::default_settings` sets
 picks the wrong one will be wrong by a large, smoothly varying,
 resolution-dependent factor — the hardest kind of error to spot.
 
-### 3.8 Worth auditing: partiality scaling followed by summation
+### 3.8 Partiality scaling followed by summation — **RULED OUT 2026-12-04**
 
-`ProcessPipeline.cpp:583` scales each partial slice by 1/FRACTIONCALC to make
-it "full-equivalent" (`scale_by_partiality` defaults to `true`), and
-`sum_partial_slices` then **adds** the core slices together
-(`PartialSummation.cpp:42`). If both run in the same pass, a reflection
-recorded over two half-slices contributes 2 × (2 × 0.5·I_full) = 2·I_full.
-The error would be bimodal — correct for single-slice reflections, ~N× for
-N-slice ones — resolution-independent, and present even in a tiny wedge,
-which is what the 8.7% floor looks like. I did not confirm this end-to-end;
-it needs a unit test (see Phase 2 below) rather than more log reading.
+The hypothesis was: `ProcessPipeline.cpp:583` scales each partial slice by
+1/FRACTIONCALC to make it "full-equivalent" (`scale_by_partiality` defaults
+to `true`), and `sum_partial_slices` then **adds** the core slices
+(`PartialSummation.cpp:42`), so a reflection recorded over two half-slices
+would contribute 2 × (2 × 0.5·I_full) = 2·I_full — bimodal, resolution
+independent, and present even in a tiny wedge, which is what the 8.7% floor
+looks like.
+
+**It cannot happen: the two operations are in mutually exclusive branches.**
+`ProcessPipeline.cpp:516` opens `if (rocking)`, and that branch closes at line
+526 (`} else {`) having set only `rot`, `width`, `fractioncalc`, `mpart` and
+`phi_obs`. The `treat_full` logic *and* the `scale_by_partiality` block at 583
+are inside the non-rocking `else`, which closes at 602. Meanwhile
+`sum_partial_slices` runs only when `rocking_model` is true
+(`ControlSession.cpp:3452`). So in rocking mode the 1/FRACTIONCALC scaling is
+never reached, and in non-rocking mode there is one row per reflection and
+nothing to sum.
+
+Three independent checks agree:
+
+1. **Brace structure**, as above — verified by walking the nesting, not by eye.
+2. **Call sites**: every `sum_partial_slices` call is gated on
+   `state_.rocking_model`.
+3. **End-to-end A/B**: frames 1–40 of thaumatin_9_1 run twice through the real
+   binary, `PARTIALSCALE ON` vs `OFF`, identical in every other respect. The
+   keyword parses (it is echoed in the log) and 340,192 slices are summed into
+   23,045 reflections — ~15 slices each, so a per-slice double-count would
+   inflate intensities by over an order of magnitude. The two runs produce
+   **byte-identical MTZs** and identical statistics (R-meas 23.9%, I/σ 2.71,
+   CC½ 97.0%). `scale_by_partiality` is dead code on the default path.
+
+So the 8.7% low-resolution floor is *not* partiality double-counting. It
+remains unexplained and is now the open question for Phase 3, not Phase 2.
+
+A regression test is in place (`test_partial_summation.cpp`): one reflection of
+full intensity 120 split over 1, 2, 3 and 4 slices with uneven shares, each
+asserted to sum back to 120. It also pins the contract the absence of the bug
+relies on — that `sum_partial_slices` adds slices as given and never divides by
+FRACTIONCALC — so moving that scaling into the rocking branch fails loudly
+instead of silently inflating every partial.
 
 ---
 
@@ -597,8 +628,10 @@ Phases 3 and 4 are what close the last factor of two.
   `positional_refinement` — the test covering the Phase 1 change — passes, as
   do `hdf5_reader`, `cbf_image_reader`, `smv_image_reader`, `image_io` and
   `integrationlab`.
-- **§3.8 (partiality double-counting) is a hypothesis**, not a confirmed bug.
-  It needs the unit test described in Phase 2.4.
+- **§3.8 (partiality double-counting) is ruled out**, by brace-structure
+  analysis, call-site inspection and an end-to-end `PARTIALSCALE ON`/`OFF` A/B
+  that produced byte-identical MTZs. The 8.7% low-resolution floor it was
+  offered to explain is therefore still unexplained.
 - The quantitative attributions in §5 are order-of-magnitude estimates
   derived from the measured scale distribution and the wedge-vs-sweep split.
   They are good enough to rank the work; they are not a budget.

@@ -223,5 +223,73 @@ int main() {
     // Only a tail slice survived (core frames masked) → reflection dropped.
     const auto tail_only = sum_partial_slices({slice(70, 0.0005f, 0.0f, 10.5f, 0)});
     CHECK(tail_only.empty());
+
+    // Summed intensity is invariant to how many frames the rocking curve is
+    // spread over (CURRENT_STATUS.md §3.8). One reflection of full intensity
+    // 120, recorded as 1, 2 and 3 slices: each slice carries its own share,
+    // which is what the integrator measures before any partiality scaling.
+    // A reflection split over N frames must not read N× a whole one.
+    {
+        const double i_full = 120.0;
+        const std::vector<std::vector<double>> partitions{
+            {1.0}, {0.5, 0.5}, {0.25, 0.5, 0.25}, {0.1, 0.3, 0.6}
+        };
+        for (const auto& fracs : partitions) {
+            std::vector<MosflmReflection> spread;
+            int batch = 200;
+            float phi = 9.85f;
+            for (const double f : fracs) {
+                spread.push_back(slice(
+                    batch++, static_cast<float>(f),
+                    static_cast<float>(f * i_full), phi, 0
+                ));
+                phi += 0.15f;
+            }
+            const auto one = sum_partial_slices(spread);
+            CHECK_MSG(one.size() == 1u,
+                      "span " + std::to_string(fracs.size()) +
+                          ": expected one summed reflection, got " +
+                          std::to_string(one.size()));
+            CHECK_MSG(close(one[0].intensity, i_full, 1e-3),
+                      "span " + std::to_string(fracs.size()) +
+                          ": summed intensity " +
+                          std::to_string(one[0].intensity) + " != " +
+                          std::to_string(i_full));
+            // Fractions summing to 1 → fully recorded.
+            CHECK(close(one[0].fractioncalc, 1.0, 1e-6));
+        }
+    }
+
+    // The contract the above relies on: sum_partial_slices adds slices as
+    // given and never divides by FRACTIONCALC. So slices must reach it
+    // unscaled. Feeding it "full-equivalent" slices (each already divided by
+    // its own fraction, as ProcessPipeline does in its *non-rocking* branch)
+    // would multiply the result by the slice count. Pinned here so that
+    // moving that scaling into the rocking branch fails loudly rather than
+    // silently inflating every partial.
+    {
+        const double i_full = 120.0;
+        const std::vector<double> fracs{0.25, 0.5, 0.25};
+        std::vector<MosflmReflection> prescaled;
+        int batch = 300;
+        float phi = 9.85f;
+        for (const double f : fracs) {
+            // intensity = (f · I_full) / f = I_full: the double-count input.
+            prescaled.push_back(slice(
+                batch++, static_cast<float>(f), static_cast<float>(i_full),
+                phi, 0
+            ));
+            phi += 0.15f;
+        }
+        const auto bad = sum_partial_slices(prescaled);
+        CHECK(bad.size() == 1u);
+        CHECK_MSG(
+            close(bad[0].intensity, i_full * static_cast<double>(fracs.size()),
+                  1e-3),
+            "pre-scaled slices should sum to slice_count x I_full; got " +
+                std::to_string(bad[0].intensity)
+        );
+    }
+
     return mosflm_test::finish("partial_summation");
 }
