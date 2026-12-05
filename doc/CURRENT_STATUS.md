@@ -27,11 +27,20 @@ refinement reaches 0.45–0.5 px positional RMS, which is as good as XDS's
 0.45–0.57 px.
 
 Phases 1–4, close-1.5Å, and the residual tranche are in. Headline
-SCALE+OUTLIER R-meas remains **18.5%** vs XDS **14.6%** (gap ≈ **3.9 pts**);
-the 1.49 Å shell is **+3.4** vs XDS (was +6.5 at Phase 3). Phase 4’s thin-σ
-/ 6.7% nrej regression stays fixed (nrej **1.08%**, I/σ **7.45**). Residual
-levers (delayed MOSAIC freeze, profile A/B, post-sweep cell) were measured
-and did not move the headline further on this set.
+SCALE+OUTLIER R-meas, **re-measured on the committed tree c596fe7**, is
+**18.7%** after rejection (**20.6%** before, `nrej` **11,506 = 0.83%**) vs XDS
+**14.6%** — gap **4.1 pts** on PL's own R-factor convention, **4.5 pts** when
+both are put on XDS's (§2.1). The 1.49 Å shell is **+3.4** vs XDS (was +6.5 at
+Phase 3). Phase 4’s thin-σ / 6.7% nrej regression stays fixed (nrej
+**0.83%**, I/σ **7.48**). Residual levers (delayed MOSAIC freeze, profile A/B,
+post-sweep cell) were measured and did not move the headline further on this
+set.
+
+The per-shell comparison in §2.1 relocates the remaining gap: PL is within
+**4–8%** of XDS out to 1.73 Å and degrades to **1.5×** at 1.31 Å and **3.3×**
+at the edge. The per-frame scale is effectively solved (r = 0.917 against
+XDS's per-image SCALE, §2.2). The two open items are weak-data integration and
+a mosaicity that does not grow with dose while XDS's grows 57%.
 
 **Reviewed 2026-12-04 — three qualifications on the above**
 (`doc/critique_phase3_phase4.md`):
@@ -42,10 +51,17 @@ and did not move the headline further on this set.
    tranche also did not build until a mid-struct field insertion in
    `ProcessPipeline.hpp` was reconciled with the positional `ProcessRequest`
    initialiser in `test_cbf_process_compare.cpp`.
-2. **The 18.5% headline is not reproducible from this tree.** The MOSAIC
-   upward-freeze condition was changed after that run (φ≈15° → φ≥90°), and
-   SIGMAR drives NEWALD and partiality. It needs re-measuring on the committed
-   tree, reported *before* and *after* rejection.
+2. **The 18.5% headline, re-measured on the committed tree: 18.7%.**
+   (The original concern — that the MOSAIC upward-freeze condition changed
+   after the run, φ≈15° → φ≥90° — was overstated: the residual tranche already
+   used the φ≥90 freeze. It applies only to the earlier Close-1.5Å run.)
+   Full 2400 frames on c596fe7, with both CORRECT-module fixes:
+   **before rejection 20.6%**, **after 18.7%**, `nrej` **11,506 (0.83%)**,
+   I/σ 7.48, CC½ 99.7%, completeness 84.2%, error model
+   **a = 0.914, b = 1.778e-3** (mean χ² 1.02). The LOO-variance fix cut
+   rejections 15,117 → 11,506 (−24%) at a cost of +0.2 points, confirming the
+   pre-fix figure was flattered by over-rejection. Gap to XDS **4.1 pts**
+   on PL's own R-factor convention, **4.5 pts** on XDS's — see §2.1.
 3. **The ≈1.5 Å attribution rests on a mismatched shell pair** — see the
    caveat under the Phase 3 shell table. It may invert when rebinned.
 
@@ -100,6 +116,161 @@ the report says so. But the gap survives a fair comparison. Frames 154–460
 So after downstream scaling ProcessingLab lands within ~1.3× of XDS on a
 short wedge. The catastrophic full-sweep number is something else, and the
 next section identifies it.
+
+### 2.1 Like-for-like against XDS on the committed tree (2026-12-04)
+
+Both programs on the full 2400 frames, P4, from the same `XPARM.XDS`.
+PL: `remeasure_out/` on c596fe7. XDS:
+`session_20261028_200001/03-integrate/xds`, `DATA_RANGE=1 2400`.
+
+**Two conventions must be separated first.** PL's `DataQualityStats` divides
+its R-factors by **Σ|I|** while its own table header — copied verbatim from
+XDS — states `SUM(I(h,i))`. Where most intensities are positive the two agree;
+in the weak shells, where roughly half are negative, Σ|I| ≫ ΣI and PL's
+R-factors come out **far smaller than the same data on XDS's convention**
+(last shell: 94.7% reported, 278.4% on XDS's definition). Every per-shell
+comparison below is therefore recomputed from `correct.mtz` on the signed
+denominator, in XDS's own shell limits. The recomputation reproduces PL's
+published table to ≤1 point when run with Σ|I|, which is what validates it.
+
+| Statistic | ProcessingLab | XDS | difference |
+| --- | --- | --- | --- |
+| Observations | 1,372,096 | 1,499,426 | −8.5% |
+| Unique | 142,877 | 145,542 | −1.8% |
+| Multiplicity | 9.60 | 10.30 | −7% |
+| Completeness | 84.2% | 84.4% | −0.2 pts |
+| Rejected | 11,506 (0.83%) | 5,370 (0.36%) | 2.3× |
+| **R-meas** (each program's own convention) | **18.7%** | **14.6%** | **+4.1 pts** |
+| **R-meas** (both on XDS's convention) | **19.1%** | **14.6%** | **+4.5 pts** |
+| I/σ | 6.99 | 7.99 | −13% |
+| CC½ | 99.7% | 99.9% | −0.2 |
+
+**By resolution, common bins and common convention.** The gap is not uniform —
+it is negligible for strong data and grows monotonically as I/σ falls:
+
+| d_hi (Å) | PL obs | XDS obs | PL mult | XDS mult | PL R-meas | XDS R-meas | ratio | PL I/σ | XDS I/σ |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 3.42 | 60,905 | 94,070 | 9.62 | 14.04 | 5.5% | 5.3% | 1.04 | 33.11 | 43.32 |
+| 2.44 | 156,569 | 167,912 | 13.37 | 14.23 | 9.6% | 9.1% | 1.05 | 24.82 | 27.27 |
+| 1.99 | 203,853 | 212,600 | 13.21 | 14.04 | 17.2% | 16.2% | 1.06 | 14.54 | 15.90 |
+| 1.73 | 232,054 | 250,597 | 13.15 | 13.99 | 31.0% | 28.6% | 1.08 | 7.68 | 8.32 |
+| 1.55 | 260,633 | 280,619 | 13.02 | 13.84 | 55.6% | 49.7% | 1.12 | 3.82 | 4.10 |
+| 1.41 | 250,057 | 256,336 | 10.69 | 11.47 | 94.1% | 75.7% | **1.24** | 1.74 | 1.97 |
+| 1.31 | 137,959 | 158,539 | 6.16 | 6.73 | 158.8% | 104.6% | **1.52** | 0.67 | 0.87 |
+| 1.22 | 61,143 | 65,177 | 3.13 | 3.37 | 271.6% | 127.1% | **2.14** | 0.25 | 0.49 |
+| 1.15 | 8,998 | 13,576 | 1.41 | 1.60 | 423.0% | 127.5% | **3.32** | 0.09 | 0.42 |
+| total | 1,372,171 | 1,499,426 | 9.60 | 10.30 | 19.1% | 14.6% | 1.31 | 6.98 | 7.99 |
+
+Two distinct deficits, not one:
+
+1. **Weak data (d < 1.55 Å).** PL's integration degrades relative to XDS
+   exactly where I/σ → 0, reaching 3.3× at the edge. Out to 1.73 Å PL is
+   within 8% of XDS. This localises the remaining work to background
+   estimation and profile fitting at low signal, not to the geometry.
+2. **The lowest-resolution shell**, where PL records only **65%** of XDS's
+   observations at 3.42 Å (60,905 vs 94,070; multiplicity 9.62 vs 14.04).
+   PL's own `CHI2_BY_SHELL` also reports **χ² = 151.6** in the 9.99 Å shell
+   against R-meas 3.8%, which looks like a gross σ failure. **It is not** — it
+   is one reflection. Reproducing the figure exactly (151.62 over 2,898
+   observations) and decomposing it:
+
+   - Of the 19 multiplicity-2 groups in that shell, **(1,1,0) alone**
+     contributes χ² = 218,046, i.e. **99.95%** of the shell's total. Its two
+     observations are I = −0.0 and I = 15.3 with σ ≈ 0.02 — a beamstop-shadow
+     reflection at d = 41 Å where the background model collapses and emits a
+     physically impossible σ.
+   - Drop the doublets and the same shell gives **χ² = 1.03** over 2,860
+     observations. The delivered σ in that shell are well calibrated.
+
+   The real defect is that `reject_symmetry_outliers` has
+   `min_group_size = 3`, so **multiplicity-2 groups are never screened at
+   all** — a 760σ disagreement passes straight through. A pair cannot support
+   leave-one-out rejection, but it can support a symmetric test
+   (`|I₁−I₂| / √(σ₁²+σ₂²)`), which is what should be added.
+
+   This does **not** distort the error model: refitting with
+   `min_group_size` 2 vs 3 moves `a` by 0.0006 and mean χ² by 0.005. Nor does
+   it inflate `b` — refitting the committed model on `correct.mtz` returns
+   `a = 1.000, b = 0, χ² = 1.02`, confirming the applied σ are self-consistent.
+
+**Error model.** PL fits `a = 0.914, b = 1.778e-3`; XDS uses
+`a = 4.0, b = 1.0e-4`. `a` is not commensurable between them (different
+`var_counting`), but the asymptotic relative error at high intensity, √(a·b),
+is: **4.0% for PL against 2.0% for XDS**.
+
+Both models are describing their own data correctly — PL's 9.99 Å R-meas is
+3.8%, which matches its own 4.0% asymptote almost exactly. The conclusion is
+therefore about the data, not the fit: **ProcessingLab's strongest reflections
+reproduce each other to ~4%, XDS's to ~2%.** There is a factor-of-two excess
+in strong-data reproducibility that no σ model can remove, and it sits at low
+resolution, alongside the 35% observation deficit in the same region.
+
+**Geometry.** Agreement is good everywhere except the beam centre:
+
+| Parameter | ProcessingLab | XDS | difference |
+| --- | --- | --- | --- |
+| Cell *a* (Å) | 57.938 | 57.929 | +0.009 (+0.016%) |
+| Cell *c* (Å) | 150.268 | 150.239 | +0.029 (+0.019%) |
+| Distance (mm) | 199.94 | 199.896 | +0.04 |
+| Beam X (px) | 2214.9 | 2193.7 | **+21.2 (+1.59 mm)** |
+| Beam Y (px) | 2305.8 | 2281.4 | **+24.4 (+1.83 mm)** |
+| Detector tilt | 9.42 mrad (0.54°) | 0 (identity rotation) | +0.54° |
+| Detector twist | −8.44 mrad (−0.48°) | 0 | −0.48° |
+| Mosaicity (°) | 0.066–0.069 | 0.0527 global | +25% |
+| Spot RMS (px) | 0.41–0.51 | 0.52 | PL slightly better |
+
+The ~21 × 24 px beam discrepancy is **not** closed, and the earlier note that
+it was is wrong in a specific way: PL's beam does match `XDS.INP`'s *input*
+`ORGX/ORGY` (2214.82, 2306.10) — but that is the value PL was handed. XDS
+*refines away from it* by 32 px radially; PL does not move. Both then reach
+the same ~0.45–0.52 px spot RMS, so this is a genuine parameter degeneracy:
+**XDS buys the fit with a shifted beam and zero detector rotation, PL buys it
+with the header beam and a 0.5° tilt/twist.** Positional residual cannot
+distinguish them; something that breaks the correlation (two distances, or φ
+centroids weighted against radial position) is needed to say which is right.
+
+### 2.2 Trends over image number
+
+| Parameter | PL across the sweep | XDS across the sweep |
+| --- | --- | --- |
+| Cell *a*, *c* | fixed (by design) | fixed (`REFINE=POSITION BEAM ORIENTATION`) |
+| Tilt / twist | fixed (by design) | not refined |
+| Distance | range 0.100 mm, slope −0.015 mm/1000 img | range 0.07 mm |
+| Beam X | range **0.15 px** | range **2.05 px** |
+| Beam Y | range **0.29 px** | range **2.30 px** |
+| Mosaicity | 0.066 → 0.069 (**+4%**) | 0.058 → 0.091 (**+57%**), +0.0046°/1000 img |
+| Per-frame scale | 0.73–1.37, sd 0.219 | 0.68–1.37, sd 0.234 |
+| Spot RMS | 0.41–0.51 px, no trend | 0.52 px |
+
+The frozen cell and tilt/twist are intentional — per block PL refines the
+misset, beam and distance only, as XDS INTEGRATE does
+(see USAGE.md, "Geometry refinement during PROCESS"). Three real trends:
+
+1. **The per-frame scale agrees well.** Recovered from
+   `correct.mtz ÷ process.mtz` per batch, PL's *K* correlates with XDS's
+   per-image `SCALE` at **r = 0.917** over 2,390 frames, with matching
+   amplitude (sd 0.219 vs 0.234) and the same ~1200-frame (180°) period;
+   rms difference 0.0995. Both programs see the same periodic illumination /
+   absorption term and both remove it. This is the one correction that is
+   essentially solved.
+2. **PL does not track crystal degradation.** XDS's mosaicity grows 57% across
+   the sweep (0.058 → 0.091°, a textbook radiation-damage signature); PL's is
+   flat at 0.066–0.069° (±2%). PL therefore uses a reflecting range that is
+   too wide early and too narrow late. This is a plausible contributor to the
+   weak-shell deficit in §2.1, since SIGMAR sets the integration range.
+3. **PL's beam refinement is ~10× stiffer than XDS's.** XDS lets the beam
+   centre wander 2.05 × 2.30 px over the sweep; PL holds it to 0.15 × 0.29 px
+   despite `REFINE … BEAM`. Combined with the 21 × 24 px static offset, PL's
+   beam is effectively pinned at its input value.
+
+**R-meas versus image number cannot yet be compared directly.** XDS's
+cumulative `DATA_RANGE` tables are post-scaling and flat at **14.1–14.9%**
+from 1–268 through 1–2400. PL only emits *unscaled* cumulative tables during
+PROCESS, and those grow **20.5% → 28.6%**; the batch scale then brings the
+full sweep to 18.7%. So the comparison establishes one thing only: PL's
+integration-stage disagreement grows ~8 points over the sweep and the scale
+model removes ~10 points of it at full sweep. To compare the curves properly
+PL needs to emit a scaled cumulative table.
 
 ---
 

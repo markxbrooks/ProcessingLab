@@ -202,13 +202,19 @@ multiplicity is far too low for mate-based rejection to operate. The document
 half-concedes this ("early PROCESS shell-1 R-meas with few mates is noisy
 ~13%").
 
-### D8 — the headline has no before-outlier counterpart
+### D8 — the headline has no before-outlier counterpart — **narrowed**
 
 Phase 4 polish is reported honestly: `nrej 6.7%`, and before-outlier 22.9%
 *worse* than Phase 3's 21.5%. That is exactly the right disclosure, and it is
 the reason the final 18.5% needs the same treatment. Report R-meas before and
 after rejection, plus `nrej`, every time — a rejection rate is a free parameter
 that buys R-meas.
+
+**Correction (same day).** This was aimed at the wrong target. The pipeline
+already prints both figures — `before: R-meas 20.6% I/sigma 7.55 CC1/2 99.4%`
+and `after: R-meas 18.7% I/sigma 7.48 CC1/2 99.7% (nrej 11506)`. The defect is
+documentary, not instrumental: §4 quoted only the after-rejection number. D8
+reduces to "quote the pair that the log already emits".
 
 ### D9 — the tree does not reproduce its own headline
 
@@ -221,6 +227,21 @@ The Close-1.5Å run — source of the 18.5% headline and "SIGMAR 0.067° frozen"
 used the freeze-at-15° behaviour this comment supersedes. SIGMAR drives NEWALD
 and partiality, so the current tree's R-meas is unknown. With nothing committed,
 no measurement in the document is attributable to a tree state.
+
+**Correction (same day): this was too strong.** The residual tranche's
+`residual.in` opens with the φ≥90 freeze, so that run already used the current
+behaviour and did reproduce 18.5%. I had read only the first 200 lines of the
+document diff. The claim that stands is narrower: the *Close-1.5Å* run predates
+the change, so the 18.5% figure is attributable to the residual tranche rather
+than to the tranche the document credits it to.
+
+**Re-measured on the committed tree** (c596fe7, full 2400 frames, both module
+fixes in place): before rejection **20.6%**, after **18.7%**, `nrej` **11,506**
+(0.83%), I/σ 7.48, CC½ 99.7%, completeness 84.2%. The LOO-variance fix cut
+rejections from 15,117 to 11,506 (−24%) and cost **+0.2 points** of R-meas —
+i.e. the pre-fix 18.5% was flattered by discarding ~3,600 observations on a
+mis-calibrated threshold, as predicted. The error model now fits
+**a = 0.914, b = 1.778e-3** (mean χ² 1.02).
 
 ### D10 — minor
 
@@ -236,6 +257,49 @@ no measurement in the document is attributable to a tree state.
   `main @ 9d96424, clean working tree`; §1's "57.4%" still contradicts §2's
   57.7%; evidence paths are session directories under `~/Downloads`, which will
   not be verifiable in a month.
+
+### D11 — R-factors are divided by Σ|I| while the header claims ΣI
+
+Found while putting PL and XDS on common bins (`CURRENT_STATUS.md` §2.1).
+`finalize_shell` in `DataQualityStats.cpp` accumulates `sum_i_abs += |I|` and
+divides `R_obs`, `R_exp` and `R-meas` by it. The table header printed directly
+above those numbers is copied verbatim from XDS and states
+`observed = (SUM(ABS(I(h,i)-I(h))))/(SUM(I(h,i)))`.
+
+Where intensities are mostly positive the two agree. In the weak shells, where
+roughly half are negative, Σ|I| ≫ ΣI and PL's R-factors come out far smaller
+than the same data on XDS's definition:
+
+| d_hi (Å) | PL as printed (Σ\|I\|) | same data, ΣI | XDS |
+| --- | --- | --- | --- |
+| 1.74 | 27.5% | 27.6% | — |
+| 1.49 | 53.6% | 60.0% | — |
+| 1.31 | 80.2% | 127.5% | — |
+| 1.16 | **94.7%** | **278.4%** | — |
+| total | 18.7% | 19.1% | 14.6% |
+
+This is not a rounding difference: the edge shell is reported at a third of its
+value on XDS's convention. Every high-resolution comparison in this repository
+that puts a PL R-factor beside an XDS one is affected, and all of them flatter
+PL. Either divide by ΣI, or change the header and state the convention
+wherever XDS is quoted alongside. The headline total moves only 18.7% → 19.1%,
+so this is a reporting fix, not a regression.
+
+### D12 — multiplicity-2 groups are never screened for outliers
+
+`OutlierRejectionSettings::min_group_size = 3` is correct for leave-one-out,
+but it means pairs are skipped entirely rather than handled another way. On
+the committed full-sweep run this lets a single reflection — (1,1,0), a
+beamstop-shadow doublet at d = 41 Å with I = −0.0 and 15.3 at σ ≈ 0.02 — carry
+**99.95%** of the 9.99 Å shell's reported χ² of 151.6. Without the doublets
+that shell is χ² = 1.03.
+
+A pair cannot support leave-one-out, but it can support the symmetric test
+`|I₁ − I₂| / √(σ₁² + σ₂²)`, flagging both members when it fires. 26,052
+observations sit in doublets dataset-wide. The global error model is
+unaffected (`a` moves 0.0006, mean χ² 0.005 between `min_group_size` 2 and 3),
+so this is about the χ² diagnostic being unreadable and about not shipping a
+760σ disagreement, not about the headline.
 
 ---
 
