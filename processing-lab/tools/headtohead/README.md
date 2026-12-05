@@ -20,12 +20,14 @@ The scripts expect, and create, this much:
   <program>/            integration output (correct.mtz, XDS_ASCII.HKL, ...)
   merge/
     free.mtz            the one free-R set, shared by every program
+    free_s<seed>.mtz    the extra sets, for the four-set Rfree mean
     <name>/pointless.mtz    written once per name, reused across tags
     <name>/<tag>/aimless.{in,log,mtz}, stats.json
   dimple/
     8HVE.pdb            the one model, shared by every program
     <name>_<tag>/       DIMPLE output
     <name>_<tag>.out    DIMPLE console log
+    <name>_<tag>_s<seed>/   the same merge on another free-R set
 ```
 
 `<name>` is a program or a variant (`pl`, `xds`, `dials`, `mosflm`, or
@@ -48,13 +50,26 @@ $T/merge.sh $S mosflm r150 "HKLIN $S/mosflm/03-integrate.mtz"   scale  1.50 19.7
 # refine: <session> <name> <tag> [model.pdb] [free.mtz]
 $T/run_dimple.sh $S pl r150
 
+# refine against every free-R set, for a mean and a standard error
+$T/dimple_sweep.sh $S pl r150
+
 # report
 python3 $T/show_stats.py $S r150                  # Aimless only, all merges
 /Applications/ccp4-9/bin/ccp4-python $T/summarize.py $S r150
 ```
 
+```bash
+python3 $T/collect_rfree_noise.py $S --names pl pl_aim --tags r150 r130
+```
+
 `summarize.py` needs `gemmi` and `numpy`; run it with CCP4's Python if that
-is where they are. `show_stats.py` needs neither.
+is where they are. `show_stats.py` and `collect_rfree_noise.py` need
+neither.
+
+Report Rfree as the four-set mean from `dimple_sweep.sh` and
+`collect_rfree_noise.py`, not as a single number: Stage 0 measured the
+single-set noise at sd 0.0015-0.0031, so one Rfree cannot resolve a
+difference below about 0.007.
 
 Both discover the merges present rather than taking a fixed list, so a new
 variant appears without editing them. The four original programs keep their
@@ -70,11 +85,22 @@ CCP4 is taken from `$CCP4_BIN`, defaulting to `/Applications/ccp4-9/bin`.
 | `native` | merges only — `ONLYMERGE`, `SDCORRECTION NOREFINE FULL 1 0 0`, `REJECT NONE` | a program that scaled its own data |
 | `native-sum` | as `native`, on the summation column `I` | ProcessingLab, whose stored `I` is summation |
 | `scale` | its own scaling, SD refinement and rejection | a program with no scaler (Mosflm) |
+| `native-pro` | as `native`, on the profile column `IPR` | Stage 1 variant A |
 | `scale-sum` | as `scale`, on the summation column | Stage 1 variant B |
+| `scale-cmb` | as `scale`, combining `IPR` and `I` | Stage 1 variant C |
 
 `native` and `native-sum` are what make the comparison a test of
 integration plus each program's own scaling. Letting Aimless scale as well
 would hide the difference being measured.
+
+There is no `native-cmb`. Aimless accepts `INTENSITIES COMBINE` beside
+`ONLYMERGE` and logs that the choice "will be optimised", but the
+combination needs the scaling pass to find `Imid`, so with no scaling it
+merges `Isum` and the run is identical to `native-sum` line for line. That
+is why variant A is a profile-only merge: it is the only way to read `IPR`
+without letting Aimless scale. The evidence is kept in the session under
+`notes/pl_cmb_combine_degenerate/`. `scale-cmb` does combine, because there
+Aimless scales.
 
 ## Reproducing the recorded baseline
 

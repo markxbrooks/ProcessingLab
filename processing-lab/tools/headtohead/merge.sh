@@ -14,9 +14,23 @@
 #                         refinement, no outlier rejection).
 #            native-sum : as native, on the summation column I
 #                         (ProcessingLab's stored intensity).
+#            native-pro : as native, on the profile column IPR. Aimless
+#                         cannot COMBINE under ONLYMERGE -- with no scaling
+#                         pass there is no Imid to combine on, and it
+#                         silently merges Isum -- so a profile-only merge is
+#                         the only way to test IPR without scaling.
+#            native-rej : the program's own intensities and sigmas, as in
+#                         native-sum, but with Aimless's outlier rejection
+#                         applied on top. Aimless rejects only inside its
+#                         scaling pass, which ONLYMERGE skips, so this runs
+#                         a deliberately degenerate scaling model instead --
+#                         one scale over the whole 360 deg sweep and no B
+#                         factor, which on already-scaled data is close to
+#                         the identity. REJECT NONE is NOT given.
 #            scale      : Aimless scales and merges, for a program with no
 #                         scaling of its own (Mosflm).
 #            scale-sum  : as scale, on the summation column.
+#            scale-cmb  : as scale, combining profile and summation.
 #
 # Pointless runs once per <name> and is reused across tags; delete
 # <session>/merge/<name>/pointless.mtz to force it again.
@@ -46,8 +60,11 @@ fi
   case $mode in
     native)     echo "ONLYMERGE"; echo "SDCORRECTION NOREFINE FULL 1.0 0.0 0.0"; echo "REJECT NONE" ;;
     native-sum) echo "ONLYMERGE"; echo "INTENSITIES SUMMATION"; echo "SDCORRECTION NOREFINE FULL 1.0 0.0 0.0"; echo "REJECT NONE" ;;
+    native-pro) echo "ONLYMERGE"; echo "INTENSITIES PROFILE"; echo "SDCORRECTION NOREFINE FULL 1.0 0.0 0.0"; echo "REJECT NONE" ;;
+    native-rej) echo "INTENSITIES SUMMATION"; echo "SCALES ROTATION SPACING 360 BFACTOR OFF"; echo "SDCORRECTION NOREFINE FULL 1.0 0.0 0.0" ;;
     scale)      : ;;
     scale-sum)  echo "INTENSITIES SUMMATION" ;;
+    scale-cmb)  echo "INTENSITIES COMBINE" ;;
     *) echo "merge.sh: unknown mode '$mode'" >&2; exit 2 ;;
   esac
   if [[ -n $dmax ]]; then

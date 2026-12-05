@@ -434,6 +434,96 @@ column without storing it as `I`.
 (`doc/CURRENT_STATUS.md` §2.1), so A and C may come out worse. That is
 still a result: it sets the size of Stage 4.
 
+#### Stage 1 results (2026-12-05) — done
+
+Variants on `pl_fixed` (the Stage 0 rerun). Rfree is the four-set mean;
+Mosflm has only the original free set. Aimless cannot `COMBINE` under
+`ONLYMERGE` (no Imid), so variant A is the profile-only merge `pl_pro`.
+
+| Variant | What | Rfree 1.50 | Rfree 1.30 | Low-shell R-meas / CC½ (1.50) |
+| --- | --- | --- | --- | --- |
+| baseline (`pl`) | CORRECT + summation | 0.1865 | 0.2021 | 8.2% / 0.970 |
+| A (`pl_pro`) | CORRECT + `IPR` only | 0.1994 | 0.2238 | 17.3% / 0.969 |
+| B (`pl_aim`) | Aimless scale + summation | 0.1852 | 0.2006 | **4.9% / 1.000** |
+| C (`pl_aim_cmb`) | Aimless scale + COMBINE | 0.1971 | 0.2267 | 6.4% / 0.999 |
+| DIALS | — | 0.1821 | 0.1905 | 4.5% / 1.000 |
+| Mosflm | single free set | 0.1850 | 0.1990 | 5.3% / 1.000 |
+
+**Decision.**
+
+- **B reaches Mosflm's 0.185** (mean 0.1852). By the rule above, the
+  low-resolution part of the deficit is in CORRECT, and **Stage 2 leads**.
+  The improvement over the baseline is only −0.0013 / −0.0015 in Rfree
+  (well inside the Stage 0 noise), so Aimless scaling does **not** close the
+  gap to DIALS at 1.30 Å. Stages 3–5 still matter after Stage 2.
+- **COMBINE loses.** C and A are both worse than their summation partners
+  by many σ. Stage 4 does **not** move up; the profile column is not yet
+  usable at merge time.
+- **Aimless rejection in P4₁2₁2, not Aimless's scale curve, clears the
+  low-res shell.** `pl_rej2` (CORRECT intensities, one overall scale,
+  Aimless's own rejection on) gives lowest-shell R-meas 4.8%. `pl_rej`
+  (ONLYMERGE, Aimless rejection on, no scaling pass) rejects nothing and
+  stays at 8.2% — without a scaling pass Aimless never builds its rogue
+  list. So the defect is observations CORRECT left unflagged, which
+  Aimless can see once it groups in P4₁2₁2.
+
+> **Correction, same day, after Mosflm and XDS were run on the other three
+> free sets.** The decision above rests on Mosflm's 0.1850, which the table
+> marks as a *single* free set. Giving Mosflm and XDS the other three moves
+> the target, because that one set turns out to be the pessimistic one of
+> its four:
+>
+> | Rfree, four-set mean | 1.50 Å | 1.30 Å |
+> | --- | --- | --- |
+> | PL baseline | 0.1865 | 0.2021 |
+> | Mosflm + Aimless | **0.1802** | 0.1970 |
+> | DIALS | 0.1821 | 0.1905 |
+> | XDS | 0.1919 | 0.2023 |
+>
+> Mosflm's mean is **0.1802, not 0.1850**, so B's 0.1852 does **not** reach
+> it. B closes 0.0013 of a 0.0062 gap — **21%**. By §2.3's own rule the
+> deficit is therefore in integration and **Stages 3–5 lead**, not Stage 2.
+>
+> Stage 2 should still be done first, but for its own reasons rather than
+> because it leads: it is cheap, it is now fully diagnosed, it clears its
+> gate, and it is the only item in the plan addressing a defect no other
+> program has. It is not where the bulk of the deficit is.
+
+**Report paired differences, not differences of means.** Every program is
+refined against the same four free-R sets, and which reflections land in a
+set is most of the noise in Rfree, so it cancels in a difference taken set
+by set. Each entry below is the mean of four paired differences with its
+standard error:
+
+| PL minus | 1.50 Å ΔRfree | | 1.30 Å ΔRfree | |
+| --- | --- | --- | --- | --- |
+| Mosflm + Aimless | +0.0062 | 6.7σ | +0.0051 | 8.2σ |
+| DIALS | +0.0044 | 5.4σ | +0.0116 | 18.9σ |
+| XDS | −0.0054 | 6.0σ | −0.0002 | 0.2σ |
+
+This revises two of Stage 0's readings, both of which had to compare a
+four-set mean against a single set because only PL and DIALS had four:
+
+- **Mosflm beats DIALS at 1.50 Å**, by 0.0018 (2.9σ). Stage 0 put DIALS
+  ahead. The §1.1 ranking at 1.50 Å is Mosflm, DIALS, PL, XDS.
+- **PL's deficit against DIALS at 1.50 Å is 5.4σ**, not the 2.4σ Stage 0
+  reported. Stage 0's "about 0.007" threshold is right for an *unpaired,
+  single-set* comparison; a paired four-set difference resolves about
+  **0.002**, and that is what later stages should quote. Nothing in Stage 0
+  item 4's measurement changes — only what it is read to permit.
+
+Unchanged: XDS and PL tie at 1.30 Å (0.2σ), as §1.1 said. New: **PL beats
+XDS at 1.50 Å** by 0.0054 (6.0σ).
+
+**Harness additions**, all in `processing-lab/tools/headtohead/`:
+`dimple_sweep.sh`, which refines one merge against all four free-R sets so a
+result arrives as a mean with a standard error rather than a single Rfree;
+and three merge modes — `native-pro` (variant A), `scale-cmb` (variant C)
+and `native-rej` (variant B′, the program's own intensities with Aimless's
+rejection on top). `collect_rfree_noise.py` already took `--names`, so it
+reads the variants without change. `README.md` records why there is no
+`native-cmb`.
+
 ### 2.4 Stage 2: the low-resolution defect
 
 The largest defect that only PL has.
@@ -457,6 +547,151 @@ The largest defect that only PL has.
 
 **Gate:** lowest-shell R-meas at most 5.5% and CC½ at least 0.998 at the
 1.50 Å cutoff, and REFMAC R in the 8.45 Å shell at most 0.25.
+
+#### Stage 2 results (2026-12-05)
+
+**1. The bad observations.** Beyond 6 Å, the R-meas numerator is dominated
+by a few groups that mix a real strong intensity with one or two
+observations of I ≈ 0 and σ ≈ 0.03 (z of thousands against the group
+mean). Top group (5,2,6): mean 180 from 11 mates, plus I = 0, 0 with
+σ = 0.03. 78 such extreme zeros (`|I| < 0.5`, `σ < 0.1`, FLAG 0) sit in
+the accepted list; many lie 7–25 mm from the beam centre (beamstop
+shadow and its edge).
+
+**2. Cause: OUTLIER ran in P4.** Every one of those 78 has a P4 group
+whose strongest mate is still weak (max I < 10). 45 of them have a
+strong mate once the group is opened to P4₁2₁2. CORRECT's absence
+analysis scored the *c* axis as period 2 instead of 4, so the twofold
+Laue check never ran (`twofold_*_pairs = 0`, `suggested_space_group`
+null), SCALE and OUTLIER stayed in P4, and the zeros were invisible to
+leave-one-out. The code path to settle Laue before SCALE/OUTLIER was
+already there; the screw-axis gate blocked it. (XDS and DIALS also scale
+in P4 on this data and show no defect — they do not emit these I ≈ 0,
+tiny-σ observations in the first place.)
+
+**3. Offline confirmation of the gate.** Flagging those 78 as FLAG bit 4
+in the existing `correct.mtz` (`merge/pl_noz`) and merging with the
+baseline recipe:
+
+| | Low-shell R-meas / CC½ | REFMAC R at 8.45 Å | Rfree mean 1.50 / 1.30 |
+| --- | --- | --- | --- |
+| baseline | 8.2% / 0.970 | 0.27 | 0.1865 / 0.2021 |
+| `pl_noz` (78 flagged) | **5.0% / 1.000** | **0.24** | 0.1860 / 0.2016 |
+| Stage 2 gate | ≤ 5.5% / ≥ 0.998 | ≤ 0.25 | — |
+
+The merge gate and the REFMAC shell gate both clear. Rfree does not move
+(noise); this stage was never going to close the DIALS gap by itself.
+
+**4. Fix.** `analyze_systematic_absences` now runs the twofold test whenever
+the metric is tetragonal, and suggests SG 92 when the twofold CCs pass.
+Axial screw periods still raise confidence when they match 2₁/2₁/4₁, but
+they no longer gate the suggestion. On this data the ungated twofold CCs
+are 0.996 on 62,478 pairs — the suggestion was never in doubt, only
+blocked. Re-run and gate check follow once the binary is rebuilt.
+
+**5. Why PL emits those observations at all** — the question item 2 leaves
+open when it notes that XDS and DIALS "do not emit these I ≈ 0, tiny-σ
+observations in the first place".
+
+`SummationIntegrator` floors the variance at 1.0
+(`std::max(var, 1.0)`, `processing-lab/src/diffraction/SummationIntegrator.cpp:159`)
+and *then* calls `apply_lp_inplace`, which multiplies both intensity and σ
+by 1/LP. The floor is applied in the wrong scale, so whatever it guarantees
+is divided straight back out. And `lp_factor` is unbounded: its Lorentz term
+is 1/|sin 2θ| with only a singularity guard (`kSinTwoThetaFloor = 1e-8`),
+where the rotation-geometry path `rotation_lp_correction` does take a
+`min_inverse_lorentz`, defaulting to 1e-3. LP therefore grows without limit
+as a spot approaches the beam centre — which is exactly where these
+observations are.
+
+The data agree. Of the 269 unflagged observations in `pl_fixed/correct.mtz`
+with σ < 0.2 — against a 1st percentile of 0.626 and a median of 1.693 over
+all unflagged observations, so these are one to two orders below the data's
+own floor:
+
+- **97% have LP above the 99th percentile** of LP over the whole file
+  (12.8); their median LP is **41.4** against 2.09 overall;
+- log σ correlates **+0.77** with −log LP;
+- 230 of the 269 lie beyond 6 Å, at a median **205 px** from the beam
+  centre against 1,744 px typical;
+- `FRACTIONCALC` is 1.000 for them, so partiality does not mark them, and
+  `BGPKRATIOS` does not either — its median over the whole file is 9.098,
+  so the 9.15 these carry is unremarkable. σ is the only column that
+  separates them.
+
+So there are two fixes, at opposite ends of one chain. Item 4's — settle the
+Laue group so OUTLIER can see the zeros — removes the **symptom**, and is
+worth doing because P4₁2₁2 grouping is right regardless. Flooring the
+variance **after** the LP correction rather than before stops them being
+**emitted**. The second is why XDS and DIALS never show this defect, and it
+is the one that generalises: any sweep with a reflection near the beam
+centre hits it, whatever the Laue group and whatever OUTLIER can see.
+
+**6. It is rejection, not CORRECT's scale curve.** Decomposing variant B's
+advantage, all at the 1.50 Å cutoff
+(`$S/notes/stage2_scalemodel/`):
+
+| scaling / rejection | R-meas | lowest shell | outer | I/σ | lowest CC½ | nrej |
+| --- | --- | --- | --- | --- | --- | --- |
+| PL CORRECT / PL CORRECT (baseline) | 0.154 | 0.082 | 1.020 | 18.9 | 0.970 | — |
+| PL CORRECT / Aimless | 0.153 | **0.048** | 1.017 | 18.9 | **1.000** | 534 |
+| Aimless / none | 0.163 | **0.131** | 1.030 | 16.5 | 0.986 | 0 |
+| Aimless / Aimless (variant B) | 0.156 | 0.049 | 1.030 | 16.5 | 1.000 | 1,110 |
+| Aimless, no per-batch B / Aimless | 0.152 | 0.051 | 1.003 | 16.2 | 1.000 | 1,053 |
+| XDS / XDS | 0.131 | 0.047 | 0.995 | 19.2 | 1.000 | — |
+
+Three things fall out. **Aimless's scaling with rejection off is worse than
+PL's** in the lowest shell — 0.131 against 0.082 — so PL's scale curve is
+not the problem and variant B's advantage is entirely its rejection.
+**Keeping PL's scaling and borrowing only the rejection is better than
+variant B on every axis**: lowest shell 0.048 against 0.049, R-meas 0.153
+against 0.156, I/σ 18.9 against 16.5 (B's SD correction was refined, PL's
+was not), outer 1.017 against 1.030. And **the per-batch B factor
+contributes nothing** — turning it off changes the lowest shell by 0.002,
+which also disposes of the idea that PL is missing a resolution-dependent
+per-frame term. Aimless fits one here that swings 2.5 Å² with a 180°
+period, and it does not matter.
+
+> Two keyword traps, both of which produced a silent no-op before being
+> caught. `REJECT NONE` does nothing in the `native` modes: Aimless rejects
+> only inside its scaling pass, and `ONLYMERGE` skips it, so `merge/pl_rej`
+> rejects 0 and reproduces the baseline exactly. And `BFACTOR OFF` on its
+> own line is ignored — it is a sub-keyword of `SCALES`, so it must be
+> `SCALES ROTATION SPACING 5 BFACTOR OFF`. Both runs looked like clean
+> negative results. The tell in each case was output *identical to the
+> baseline in every column*, which is almost never what a real negative
+> result looks like.
+
+**7. What Stage 2 is worth, measured paired.** Three ways of removing these
+observations, each against the baseline on the same four free sets:
+
+| | lowest shell R-meas / CC½ | ΔRfree 1.50 Å | ΔRfree 1.30 Å |
+| --- | --- | --- | --- |
+| `pl_noz` — 78 flagged (item 3) | 5.0% / 1.000 | −0.0006 (1.3σ) | −0.0006 (1.7σ) |
+| `pl_sf020` — 269 with σ < 0.2 flagged | 4.9% / 1.000 | −0.0007 (2.1σ) | −0.0007 (3.0σ) |
+| `pl_rej2` — Aimless's rejection instead | 4.8% / 1.000 | −0.0010 (2.0σ) | −0.0008 (2.0σ) |
+| `pl_sf050` — 6,696 with σ < 0.5 flagged | 4.7% / 1.000 | not refined | not refined |
+
+Item 3 read its Rfree as "noise". Pairing overturns that, though only just:
+the effect is 0.0006–0.0010 at **1.3–3.0σ**, and the three routes agree
+within their errors. The σ-floor route is the cleanest — `pl_sf020` improves
+Rfree in **all four** sets at **both** cutoffs (2.1σ and 3.0σ), as does
+variant B (3.2σ and 4.3σ). `pl_noz` and `pl_rej2` each have one set where
+the difference is zero to four decimal places, which is why they sit at
+1.3–2.0σ. Nothing here is wrong-signed in any set.
+
+So the effect is real but worth less than a thousandth of Rfree, and the
+merge statistics, not Rfree, are what carry this stage: those move from 8.2%
+/ 0.970 to 4.9% / 1.000, which is not marginal at all.
+
+The σ-floor route is insensitive to where the cut sits between 0.2 and 0.5 —
+269 observations and 6,696 give the same shell — which is what makes it safe
+as a guard rather than a tuned constant.
+
+Set against the 0.0062 gap to Mosflm at 1.50 Å, Stage 2 is worth **10–16%**
+of it. That is the honest size of this stage: it removes a defect no other
+program has, it clears its gate, it costs little — and it leaves most of the
+deficit to Stages 3–5.
 
 ### 2.5 Stage 3: the missing observations
 
@@ -551,3 +786,13 @@ flowchart TD
 ```
 
 Stage 1 decides which stage leads.
+
+**It has decided: Stage 3 leads.** The "gap remains" branch is the one that
+fired. Of the 0.0062 Rfree gap to Mosflm at 1.50 Å, variant B's Aimless
+scaling closes 0.0013 and the Stage 2 fixes 0.0006–0.0010, so **CORRECT
+accounts for at most about a sixth of it** and integration for the rest.
+COMBINE lost outright, so the Stage 4 branch is shut for now.
+
+Stage 2 is still taken first, out of order, because it is cheap, diagnosed
+and clears its own gate — not because it leads. The remaining order is
+unchanged.
