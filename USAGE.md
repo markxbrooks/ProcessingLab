@@ -419,7 +419,7 @@ GO
 | `APERTURE ON\|OFF` | Aperture correction (default ON): intensities are divided by the fraction of a spot's flux the measured peak box holds, measured on strong spots by distance from the rotation axis (spot tails along the rotation direction lengthen with it). The log's `APERTURE CORRECTION` line gives the fractions; 1.0 for compact spots (CCP4 insulin), about 0.5–0.7 on 76c1b. Not applied with `PEAKHALF`. |
 | `MINFRAC` | Drop reflections with `FRACTIONCALC` below this (default 0.5). |
 | `PARTIALSCALE ON\|OFF` | Scale `I`/`σ` by `1/FRACTIONCALC` (default ON). Applies only to the non-rocking branch; in rocking mode, where slices are summed by `sum_partial_slices`, it has no effect. |
-| `SCALE ON\|OFF [λ]` | Refine one multiplicative scale per frame against symmetry mates in CORRECT, and apply it to `I`/`σ` before the corrected MTZ and the quality table. **Off by default**, because the written MTZ is unmerged with batch headers — i.e. shaped for Aimless to scale — so scaling here would double-scale that path. `λ` (default 1.0) is the roughness penalty on adjacent-frame scales; 0 fits each frame freely. Distinct from `PARTIALSCALE`. See [Per-frame scaling](#per-frame-scaling-in-correct). |
+| `SCALE ON\|OFF [λ] [N]` | Refine one multiplicative scale per frame against symmetry mates in CORRECT, and apply it to `I`/`σ` before the corrected MTZ and the quality table. **Off by default**, because the written MTZ is unmerged with batch headers — i.e. shaped for Aimless to scale — so scaling here would double-scale that path. `λ` (default 1.0) is the roughness penalty on adjacent-frame scales; 0 fits each frame freely. `N` (default 300) caps the alternating iterations. Distinct from `PARTIALSCALE`. See [Per-frame scaling](#per-frame-scaling-in-correct). |
 | `POLARIZATION ρ` | LP polarisation fraction (default 0.98). |
 | `AIR c` | Air absorption (mm⁻¹). |
 | `AUTOSIGMA ON\|OFF` | Estimate mosaic / divergence from partials (default ON). |
@@ -500,6 +500,15 @@ frame present in the input is corrected, including those that constrained
 nothing — their scale comes from the smoothness penalty, i.e. their neighbours,
 and the count is reported. The log gives the fitted range, mean |K−1|, the
 weighted residual before and after, and the iteration count.
+
+The log reports the fitted range, mean |K−1|, the weighted residual before
+and after, the iteration count, and the last scale step against the
+convergence tolerance. Note that the tolerance is an *absolute* bound on the
+largest per-frame step, so it does not scale with the number of frames: a long
+sweep can be stable to every printed digit and still report that it hit the
+iteration limit. Read the residual and the last step, not the limit message
+alone — on a 2400-frame sweep, raising the cap from 30 to 300 changed no
+reported statistic at all.
 
 It needs enough rotation to work: a scale that varies with φ cannot be
 separated from the data on a narrow wedge. It also cannot help the

@@ -750,6 +750,16 @@ void ControlSession::apply_keyword(
                 );
             }
             state_.scale_smoothness = lam;
+            ++next;
+        }
+        if (args.size() > next) {
+            const double iters = require_double(args[next], "SCALE");
+            if (iters < 1.0) {
+                throw std::invalid_argument(
+                    "CONTROL SCALE: iteration limit must be >= 1"
+                );
+            }
+            state_.scale_max_iterations = static_cast<int>(iters);
         }
         return;
     }
@@ -2882,6 +2892,7 @@ ControlGoResult ControlSession::go(
         if (state_.scale_batches) {
             diffraction::BatchScalingSettings cfg;
             cfg.smoothness_lambda = state_.scale_smoothness;
+            cfg.max_iterations = state_.scale_max_iterations;
             const auto scales = diffraction::refine_batch_scales(
                 corrected_crystal, state_.last_integrated_reflections, cfg
             );
@@ -2901,9 +2912,27 @@ ControlGoResult ControlSession::go(
                           << scales.mean_abs_deviation << "\n"
                           << "   weighted residual " << scales.initial_residual
                           << " -> " << scales.final_residual << " in "
-                          << scales.n_iterations << " iterations"
-                          << (scales.converged ? "" : " (not converged)")
-                          << "\n   applied to " << n_scaled
+                          << scales.n_iterations << " iterations\n";
+                // The log stream carries fixed precision from the tables
+                // above, which rounds these away to 0.000. Format them
+                // independently.
+                const auto sci = [](double v) {
+                    std::ostringstream o;
+                    o << std::scientific << std::setprecision(2) << v;
+                    return o.str();
+                };
+                const double tol =
+                    diffraction::BatchScalingSettings{}.convergence_tol;
+                if (scales.converged) {
+                    std::cout << "   converged; last step "
+                              << sci(scales.final_max_change) << "\n";
+                } else {
+                    std::cout << "   hit the " << state_.scale_max_iterations
+                              << "-iteration limit; last step "
+                              << sci(scales.final_max_change)
+                              << " vs tolerance " << sci(tol) << "\n";
+                }
+                std::cout << "   applied to " << n_scaled
                           << " observations, smoothness lambda "
                           << state_.scale_smoothness << "\n";
                 if (scales.n_batches_interpolated > 0) {

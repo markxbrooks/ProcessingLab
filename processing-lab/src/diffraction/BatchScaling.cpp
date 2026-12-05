@@ -217,6 +217,7 @@ BatchScalingResult refine_batch_scales(
 
         update_means();
 
+        out.final_max_change = max_change;
         if (max_change < settings.convergence_tol) {
             out.converged = true;
             ++iter;

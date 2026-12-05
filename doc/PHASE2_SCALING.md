@@ -198,13 +198,27 @@ the open question below.
 
 **Two known limitations, both measured rather than suspected:**
 
-1. **The fit hit the 30-iteration cap without converging** (residual
-   0.073 → 0.039, `convergence_tol` 1e-5 on absolute scale change). The
-   300-frame case converged in 13 iterations, so the solver works; 2400
-   coupled parameters simply need more. The tolerance is tight enough that
-   this may be practically converged, but that is **unverified**, so the
-   −7.7 points is a lower bound. Cheapest next step: raise `max_iterations`,
-   expose it on the keyword, and re-measure.
+1. **The convergence *test* is wrong; the fit is not.** The first measurement
+   hit a 30-iteration cap without the converged flag set, and this document
+   recorded −7.7 points as a lower bound in consequence. **That was wrong.**
+   Re-measured with the cap at 300: every reported statistic is identical —
+   23.9% overall, and 17.9 / 9.1 / 10.3 / 10.9 / 19.5 / 33.3 across the
+   shells — with the same fitted range, the same mean |K−1| and the same
+   0.073 → 0.039 residual. The MTZs differ at the byte level, so the scales
+   kept creeping, by far too little to move anything anyone reads. 270 extra
+   iterations bought nothing: **−7.7 points is the figure, not a floor.**
+
+   What the exercise did expose is that `convergence_tol` is the wrong
+   criterion. It is 1e-5 on the *absolute* largest scale step, which does not
+   scale with the number of parameters: a 300-frame fit clears it at 9.23e-06
+   (converged in 13 iterations), while a 2400-frame fit never clears it even
+   after 300, despite being stable to every printed digit. An absolute step
+   threshold therefore reports non-convergence on precisely the large cases
+   that matter. A relative test on the residual's change between iterations
+   would report what we actually want. Not yet changed — the default cap is
+   300, which costs no measurable time against a 20-minute integration, and
+   the log now prints the last step against the tolerance so the state is at
+   least legible.
 2. **Minimum scale 0.393 against XDS's 0.676.** Either real (XDS's own
    model may be more constrained) or over-fitting on low-completeness frames
    where λ = 1.0 is too weak to hold them. Worth a λ sweep before Stage 2,

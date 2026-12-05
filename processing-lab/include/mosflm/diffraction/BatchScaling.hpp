@@ -19,8 +19,11 @@ struct BatchScalingSettings {
     /// value near 1 is a sensible starting point regardless of the data's
     /// absolute intensity scale.
     double smoothness_lambda{1.0};
-    /// Maximum alternating (mean ↔ scale) iterations.
-    int max_iterations{30};
+    /// Maximum alternating (mean ↔ scale) iterations. A short sweep needs
+    /// ~15; a 2400-frame sweep couples 2400 parameters through the smoothness
+    /// penalty and needs far more, so this is generous by default and the
+    /// result reports whether it was reached.
+    int max_iterations{300};
     /// Converged when the largest absolute scale change in an iteration falls
     /// below this.
     double convergence_tol{1e-5};
@@ -59,6 +62,10 @@ struct BatchScalingResult {
     double scale_max{1.0};
     double mean_abs_deviation{0.0};
     bool converged{false};
+    /// Largest absolute scale change in the final iteration. Compare against
+    /// ``convergence_tol`` to see how close a non-converged fit came: the
+    /// flag alone does not distinguish "nearly there" from "diverging".
+    double final_max_change{0.0};
     /// Empty when ``ok``.
     std::string reason;
     bool ok{false};

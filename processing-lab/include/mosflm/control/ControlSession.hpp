@@ -146,6 +146,8 @@ struct ControlState {
     bool scale_batches{false};
     /// Roughness penalty on adjacent-frame scales (CONTROL ``SCALE ON λ``).
     double scale_smoothness{1.0};
+    /// Alternating-iteration limit (CONTROL ``SCALE ON λ N``).
+    int scale_max_iterations{300};
     /// Auto-estimate MOSAIC / DIVERGENCE from strong-spot widths.
     bool auto_sigma_msd{true};
     /// Rocking-curve prediction + partials summation in PROCESS (``ROCKING``).
