@@ -196,34 +196,71 @@ to within 2%, which is strong evidence the model is finding the real
 modulation rather than fitting noise. The low end does not agree, and that is
 the open question below.
 
-**Two known limitations, both measured rather than suspected:**
+**The λ sweep (2026-12-04) resolved both open questions and found a bug.**
 
-1. **The convergence *test* is wrong; the fit is not.** The first measurement
-   hit a 30-iteration cap without the converged flag set, and this document
-   recorded −7.7 points as a lower bound in consequence. **That was wrong.**
-   Re-measured with the cap at 300: every reported statistic is identical —
-   23.9% overall, and 17.9 / 9.1 / 10.3 / 10.9 / 19.5 / 33.3 across the
-   shells — with the same fitted range, the same mean |K−1| and the same
-   0.073 → 0.039 residual. The MTZs differ at the byte level, so the scales
-   kept creeping, by far too little to move anything anyone reads. 270 extra
-   iterations bought nothing: **−7.7 points is the figure, not a floor.**
+Swept over an already-integrated reflection list rather than re-integrating,
+so 11 values cost 24 seconds instead of ~4 hours. The harness reproduces a
+production CORRECT run to the digit (31.65 / 29.63 / 20.17 unscaled;
+23.86 / 17.89 / 9.11 at λ = 1), which is what makes the sweep trustworthy.
 
-   What the exercise did expose is that `convergence_tol` is the wrong
-   criterion. It is 1e-5 on the *absolute* largest scale step, which does not
-   scale with the number of parameters: a 300-frame fit clears it at 9.23e-06
-   (converged in 13 iterations), while a 2400-frame fit never clears it even
-   after 300, despite being stable to every printed digit. An absolute step
-   threshold therefore reports non-convergence on precisely the large cases
-   that matter. A relative test on the residual's change between iterations
-   would report what we actually want. Not yet changed — the default cap is
-   300, which costs no measurable time against a 20-minute integration, and
-   the log now prints the last step against the tolerance so the state is at
-   least legible.
-2. **Minimum scale 0.393 against XDS's 0.676.** Either real (XDS's own
-   model may be more constrained) or over-fitting on low-completeness frames
-   where λ = 1.0 is too weak to hold them. Worth a λ sweep before Stage 2,
-   judged on 9.99 Å R-meas rather than on the fit residual — which λ
-   trivially improves by construction.
+| λ | R-meas | 9.99 Å | 5.12 Å | CC½ | mean \|K−1\| | K_min | iters |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| off | 31.65 | 29.63 | 20.17 | 98.29 | — | — | — |
+| 0.0 | 26.82 | 22.32 | 11.09 | **73.38** | 0.1889 | **0.009** | 42 |
+| 0.05 | 26.48 | 21.77 | 10.83 | **76.90** | 0.1884 | **0.009** | 35 |
+| 0.1 | 24.12 | 17.97 | 9.39 | 99.09 | 0.1876 | 0.249 | 110 |
+| 0.25 | 24.01 | 17.92 | 9.27 | 99.14 | 0.1872 | 0.280 | 18 |
+| 0.5 | 23.93 | 17.90 | 9.18 | 99.16 | 0.1869 | 0.323 | 18 |
+| 1.0 | 23.86 | 17.89 | 9.11 | 99.19 | 0.1866 | 0.393 | 19 |
+| 2.0 | 23.82 | 17.90 | 9.05 | 99.20 | 0.1864 | 0.483 | 18 |
+| 5.0 | 23.78 | 17.91 | 9.01 | 99.20 | 0.1862 | 0.584 | 29 |
+| 10 | 23.76 | 17.91 | 8.99 | 99.21 | 0.1860 | 0.631 | 48 |
+| 25 | 23.74 | 17.91 | 8.97 | 99.21 | 0.1858 | 0.666 | 98 |
+| 100 | 23.72 | 17.89 | 8.95 | 99.21 | 0.1851 | 0.698 | 300 |
+
+**1. The smoothness penalty is load-bearing, not a refinement.** Below
+λ ≈ 0.1 the fit collapses: frames with few observations are driven to
+K = 0.009, inflating their intensities ~100×, and **CC½ falls from 98.3% to
+73%**. R-meas alone understates this badly — 26.82 reads as merely poor — so
+CC½ is the diagnostic to watch. There is a sharp transition between 0.05 and
+0.1, not a gradual trade-off.
+
+**2. Above λ ≈ 0.25 the result barely depends on λ.** R-meas moves 24.01 →
+23.72 across a 400× range. The default of 1.0 is safely inside the flat
+region, and tuning buys ~0.1 points. The earlier worry that λ = 1.0 might be
+"too weak" was unfounded in the direction suspected: weaker is catastrophic,
+stronger is nearly free.
+
+**3. K_min 0.393 was not over-fitting.** It is the regularised value, and it
+rises monotonically with λ toward XDS's 0.676 — λ = 25 gives 0.666 with
+R-meas 23.74 and CC½ 99.21. So XDS's narrower scale range corresponds to a
+more strongly regularised fit than our default, and matching it costs nothing
+and gains ~0.1 points. **Recommendation: raise the default λ to 10–25.** Not
+done here, because it would change the committed Stage 1 figure (23.86 →
+23.74) for a gain smaller than the measurement's own precision; worth doing
+when Stage 2 lands and the numbers are being restated anyway.
+
+**4. A bug in the convergence test, found by the sweep.** `max_change` was
+measured on the last inner Gauss-Seidel sweep, against the value the previous
+*inner* sweep had just written — not against the previous outer iteration.
+With λ = 0 the frames decouple, the inner sweeps become idempotent, and the
+last one reported no change at all, so the fit declared convergence after one
+outer iteration, before the means had been re-estimated even once. That
+accidentally *masked* finding 1: the pre-fix λ = 0 row read R-meas 24.40 with
+CC½ 99.14, because stopping early happened to produce a sane answer.
+
+Fixed by snapshotting the scales at the top of each outer iteration and
+comparing after normalisation. This also resolves the earlier "hit the
+iteration limit" limitation: at λ = 1 the full sweep now **converges in 19
+iterations** rather than running 300 without the flag. The fitted scales and
+every statistic at λ = 1 are unchanged — 23.86 / 17.89 / 9.11, K_min 0.393 —
+so the Stage 1 measurement stands exactly as committed; only the convergence
+*reporting* was wrong.
+
+Note that `convergence_tol` remains an absolute bound on the largest
+per-frame step, which still does not scale with frame count (λ = 100 hits the
+limit at 300 iterations). That is now a cosmetic issue rather than a
+misleading one, since the fits that matter converge.
 
 **Stage 2 — decay.** One B against accumulated dose. Small, and independent
 enough of K_i to be low-risk.

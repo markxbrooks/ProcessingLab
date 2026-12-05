@@ -198,6 +198,29 @@ int main() {
                   "the penalised fit must fit the data less well");
     }
 
+    // Convergence is judged across a whole outer iteration, not across the
+    // last inner Gauss-Seidel sweep. With lambda = 0 the frames decouple and
+    // the inner sweeps are idempotent, so measuring the last one reports no
+    // change and the fit stops after a single iteration -- before the means
+    // have been re-estimated even once. The scales start at 1 and the truth
+    // is a 2x spread, so a single iteration cannot be convergence.
+    {
+        const std::vector<double> truth{0.70, 1.00, 1.30, 1.00};
+        const auto syn = build(truth, 8, 0.02);
+        BatchScalingSettings cfg;
+        cfg.smoothness_lambda = 0.0;
+        const auto res = refine_batch_scales(crystal, syn.rows, cfg);
+        CHECK(res.ok);
+        CHECK_MSG(res.n_iterations > 1,
+                  "converged after " + std::to_string(res.n_iterations) +
+                      " iteration(s): the convergence test is measuring the"
+                      " inner sweep, not the outer iteration");
+        // And the reported step must be a real measurement, not zero by
+        // construction.
+        CHECK_MSG(res.final_max_change > 0.0,
+                  "final_max_change should be the change over the iteration");
+    }
+
     // Degenerate inputs are refused, not guessed at.
     {
         const auto syn = build({1.0, 1.0}, 4, 0.02);

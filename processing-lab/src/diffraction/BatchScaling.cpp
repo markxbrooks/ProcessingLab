@@ -176,7 +176,13 @@ BatchScalingResult refine_batch_scales(
 
         // Gauss-Seidel: the penalty makes the system tridiagonal, and a few
         // sweeps are enough inside an outer iteration that repeats anyway.
-        double max_change = 0.0;
+        // Convergence is judged on the change across the *whole* outer
+        // iteration, snapshotted here. Measuring it on the last inner sweep
+        // instead understates it badly: with lambda = 0 the frames decouple,
+        // the sweeps become idempotent, and the last one reports no change at
+        // all -- declaring convergence before the means have been
+        // re-estimated even once.
+        const std::vector<double> previous = scale;
         for (int sweep = 0; sweep < std::max(1, settings.inner_sweeps); ++sweep) {
             for (std::size_t i = 0; i < n_frames; ++i) {
                 double a = coef_a[i];
@@ -196,10 +202,6 @@ BatchScalingResult refine_batch_scales(
                 if (!std::isfinite(updated) || updated <= 0.0) {
                     continue;  // keep the previous value rather than diverge
                 }
-                if (sweep + 1 == std::max(1, settings.inner_sweeps)) {
-                    max_change =
-                        std::max(max_change, std::fabs(updated - scale[i]));
-                }
                 scale[i] = updated;
             }
         }
@@ -217,6 +219,12 @@ BatchScalingResult refine_batch_scales(
 
         update_means();
 
+        // Measured after normalisation, against the previous iteration's
+        // normalised scales, so it tracks the quantity actually reported.
+        double max_change = 0.0;
+        for (std::size_t i = 0; i < n_frames; ++i) {
+            max_change = std::max(max_change, std::fabs(scale[i] - previous[i]));
+        }
         out.final_max_change = max_change;
         if (max_change < settings.convergence_tol) {
             out.converged = true;
