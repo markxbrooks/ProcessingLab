@@ -1101,7 +1101,7 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
         // Rejecting on any ``n_masked > 0`` (MOSFLM-strict) was the largest
         // Stage 3 omit class (~1M slices). Widening prediction reach alone
         // did not recover observations; relaxing this did (PL/XDS 0.937→0.967).
-        if (n_peak == 0) {
+        if (n_peak == 0 || r.n_masked > 0) {  // EXPERIMENT: revert Lever A
             r.ok = false;
             out.push_back(r);
             continue;
