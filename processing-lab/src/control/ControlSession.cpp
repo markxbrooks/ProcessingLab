@@ -727,23 +727,36 @@ void ControlSession::apply_keyword(
         // SCALE [ON|OFF] [lambda]: per-frame scale refinement in CORRECT.
         // Distinct from PARTIALSCALE, which is the 1/FRACTIONCALC
         // full-equivalent rescaling of individual partial slices.
-        std::size_t next = 0;
-        if (!args.empty()) {
-            const std::string w = upper(args[0]);
+        // Words (ON / OFF / DECAY / NODECAY) in any order, then up to two
+        // numbers: the smoothness and the iteration limit.
+        std::vector<std::string> numbers;
+        bool saw_switch = false;
+        for (const auto& a : args) {
+            const std::string w = upper(a);
             if (w == "ON" || w == "YES" || w == "1") {
                 state_.scale_batches = true;
-                next = 1;
+                saw_switch = true;
             } else if (w == "OFF" || w == "NO" || w == "0") {
                 state_.scale_batches = false;
-                next = 1;
+                saw_switch = true;
+            } else if (w == "DECAY") {
+                state_.scale_decay = true;
+                state_.scale_batches = true;
+                saw_switch = true;
+            } else if (w == "NODECAY") {
+                state_.scale_decay = false;
+                saw_switch = true;
             } else {
-                state_.scale_batches = true;  // bare number: SCALE 2.0
+                numbers.push_back(a);
             }
-        } else {
-            state_.scale_batches = true;
         }
-        if (args.size() > next) {
-            const double lam = require_double(args[next], "SCALE");
+        if (!saw_switch) {
+            state_.scale_batches = true;  // bare SCALE, or SCALE 2.0
+        }
+        std::size_t next = 0;
+        const std::vector<std::string>& nums = numbers;
+        if (nums.size() > next) {
+            const double lam = require_double(nums[next], "SCALE");
             if (lam < 0.0) {
                 throw std::invalid_argument(
                     "CONTROL SCALE: smoothness must be >= 0"
@@ -752,8 +765,8 @@ void ControlSession::apply_keyword(
             state_.scale_smoothness = lam;
             ++next;
         }
-        if (args.size() > next) {
-            const double iters = require_double(args[next], "SCALE");
+        if (nums.size() > next) {
+            const double iters = require_double(nums[next], "SCALE");
             if (iters < 1.0) {
                 throw std::invalid_argument(
                     "CONTROL SCALE: iteration limit must be >= 1"
@@ -2893,6 +2906,7 @@ ControlGoResult ControlSession::go(
             diffraction::BatchScalingSettings cfg;
             cfg.smoothness_lambda = state_.scale_smoothness;
             cfg.max_iterations = state_.scale_max_iterations;
+            cfg.refine_decay = state_.scale_decay;
             const auto scales = diffraction::refine_batch_scales(
                 corrected_crystal, state_.last_integrated_reflections, cfg
             );
@@ -2901,7 +2915,8 @@ ControlGoResult ControlSession::go(
                           << ")\n";
             } else {
                 const std::size_t n_scaled = diffraction::apply_batch_scales(
-                    state_.last_integrated_reflections, scales
+                    corrected_crystal, state_.last_integrated_reflections,
+                    scales
                 );
                 std::cout << "\n BATCH SCALING: " << scales.n_batches
                           << " frames from " << scales.n_groups_used
@@ -2931,6 +2946,11 @@ ControlGoResult ControlSession::go(
                               << "-iteration limit; last step "
                               << sci(scales.final_max_change)
                               << " vs tolerance " << sci(tol) << "\n";
+                }
+                if (scales.decay_refined) {
+                    std::cout << "   decay: relative B = "
+                              << scales.decay_b_total
+                              << " A^2 over the sweep\n";
                 }
                 std::cout << "   applied to " << n_scaled
                           << " observations, smoothness lambda "

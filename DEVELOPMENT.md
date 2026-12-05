@@ -61,7 +61,9 @@ the same `refine_batch_scales` / `compute_data_quality` as a real run, so a
 ten-value sweep takes seconds instead of hours and the numbers line up with
 CORRECT's own table. Pass `--cell`, `--spacegroup` and `--resolution` to match
 the data — the defaults are thaumatin's — and read CC(1/2) rather than R-meas
-to spot the over-fitting collapse below λ ≈ 0.1. The target is excluded from
+to spot the over-fitting collapse below λ ≈ 0.1. `--decay` adds the relative-B
+term and `--per-shell` prints every resolution shell instead of the two
+lowest, which is how to tell a term that helps from one that merely fits. The target is excluded from
 `all`. See `doc/PHASE2_SCALING.md` for what the sweep showed.
 
 An experimental build splices the C++ `PREDICT` into the Fortran program:

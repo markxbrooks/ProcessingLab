@@ -419,7 +419,7 @@ GO
 | `APERTURE ON\|OFF` | Aperture correction (default ON): intensities are divided by the fraction of a spot's flux the measured peak box holds, measured on strong spots by distance from the rotation axis (spot tails along the rotation direction lengthen with it). The log's `APERTURE CORRECTION` line gives the fractions; 1.0 for compact spots (CCP4 insulin), about 0.5–0.7 on 76c1b. Not applied with `PEAKHALF`. |
 | `MINFRAC` | Drop reflections with `FRACTIONCALC` below this (default 0.5). |
 | `PARTIALSCALE ON\|OFF` | Scale `I`/`σ` by `1/FRACTIONCALC` (default ON). Applies only to the non-rocking branch; in rocking mode, where slices are summed by `sum_partial_slices`, it has no effect. |
-| `SCALE ON\|OFF [λ] [N]` | Refine one multiplicative scale per frame against symmetry mates in CORRECT, and apply it to `I`/`σ` before the corrected MTZ and the quality table. **Off by default**, because the written MTZ is unmerged with batch headers — i.e. shaped for Aimless to scale — so scaling here would double-scale that path. `λ` (default 1.0) is the roughness penalty on adjacent-frame scales. **Do not set it below ~0.1**: the penalty is load-bearing, and without it frames with few observations are driven to near-zero scale, inflating their intensities enormously — on thaumatin, λ = 0 drops CC½ from 98.3% to 73%. Above ~0.25 the result barely depends on it. `N` (default 300) caps the alternating iterations. Distinct from `PARTIALSCALE`. See [Per-frame scaling](#per-frame-scaling-in-correct). |
+| `SCALE ON\|OFF [DECAY] [λ] [N]` | Refine one multiplicative scale per frame against symmetry mates in CORRECT, and apply it to `I`/`σ` before the corrected MTZ and the quality table. **Off by default**, because the written MTZ is unmerged with batch headers — i.e. shaped for Aimless to scale — so scaling here would double-scale that path. `λ` (default 1.0) is the roughness penalty on adjacent-frame scales. **Do not set it below ~0.1**: the penalty is load-bearing, and without it frames with few observations are driven to near-zero scale, inflating their intensities enormously — on thaumatin, λ = 0 drops CC½ from 98.3% to 73%. Above ~0.25 the result barely depends on it. `N` (default 300) caps the alternating iterations. `DECAY` additionally refines one relative B against accumulated dose (off by default; `NODECAY` turns it back off). Words and numbers may be given in any order. Distinct from `PARTIALSCALE`. See [Per-frame scaling](#per-frame-scaling-in-correct). |
 | `POLARIZATION ρ` | LP polarisation fraction (default 0.98). |
 | `AIR c` | Air absorption (mm⁻¹). |
 | `AUTOSIGMA ON\|OFF` | Estimate mosaic / divergence from partials (default ON). |
@@ -500,6 +500,15 @@ frame present in the input is corrected, including those that constrained
 nothing — their scale comes from the smoothness penalty, i.e. their neighbours,
 and the count is reported. The log gives the fitted range, mean |K−1|, the
 weighted residual before and after, and the iteration count.
+
+`DECAY` adds a single relative B over the sweep, modelling radiation damage
+as `exp(−2 B t s²)` with `t` the fraction elapsed and `s = 1/2d`. It is off by
+default because it is not always there to find: on thaumatin's 2400-frame
+sweep it fits B = 0.23 Å² and changes R-meas by under 0.02 points in every
+resolution shell, while roughly doubling the iteration count. Turn it on when
+a dataset shows a monotone decline in the fitted per-frame scales; a scale
+series that oscillates without drifting is absorption, not decay, and `DECAY`
+will not help it.
 
 λ is not a tuning knob so much as a floor. Measured on thaumatin's full
 2400-frame sweep, R-meas moves only 24.0% → 23.7% as λ goes from 0.25 to 100,

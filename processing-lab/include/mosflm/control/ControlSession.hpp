@@ -148,6 +148,9 @@ struct ControlState {
     double scale_smoothness{1.0};
     /// Alternating-iteration limit (CONTROL ``SCALE ON λ N``).
     int scale_max_iterations{300};
+    /// Also refine a relative B against accumulated dose (CONTROL
+    /// ``SCALE ON DECAY``). Off by default.
+    bool scale_decay{false};
     /// Auto-estimate MOSAIC / DIVERGENCE from strong-spot widths.
     bool auto_sigma_msd{true};
     /// Rocking-curve prediction + partials summation in PROCESS (``ROCKING``).

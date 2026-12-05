@@ -20,19 +20,30 @@ struct FitObs {
     std::size_t group{};  ///< Index into the group list.
     double intensity{};
     double weight{};  ///< 1/σ²
+    double s2{};      ///< (1/2d)², for the decay term.
+    double dose{};    ///< Fraction of the sweep elapsed, 0 at the first frame.
 };
+
+/// Radiation-damage attenuation of one observation: ``exp(−2 B t s²)``.
+[[nodiscard]] inline double decay_factor(const FitObs& o, double b_total) {
+    return b_total == 0.0
+               ? 1.0
+               : std::exp(-2.0 * b_total * o.dose * o.s2);
+}
 
 /// Weighted residual ``Σ w (I − K·Ī)² / Σ w I²``, scale-free so the before
 /// and after numbers are comparable.
 [[nodiscard]] double weighted_residual(
     const std::vector<FitObs>& obs,
     const std::vector<double>& scale,
-    const std::vector<double>& mean
+    const std::vector<double>& mean,
+    double b_total = 0.0
 ) {
     double num = 0.0;
     double den = 0.0;
     for (const auto& o : obs) {
-        const double model = scale[o.frame] * mean[o.group];
+        const double model =
+            scale[o.frame] * decay_factor(o, b_total) * mean[o.group];
         const double d = o.intensity - model;
         num += o.weight * d * d;
         den += o.weight * o.intensity * o.intensity;
@@ -77,6 +88,10 @@ BatchScalingResult refine_batch_scales(
     for (std::size_t i = 0; i < batches.size(); ++i) {
         frame_of[batches[i]] = i;
     }
+    // Dose is modelled as the fraction of the sweep elapsed, by position in
+    // the batch list rather than by batch number, so a gap in numbering does
+    // not read as a jump in dose.
+    const std::size_t n_frames_total = batches.size();
 
     // Group accepted observations by ASU index, as DataQualityStats does.
     const gemmi::GroupOps gops = crystal.spacegroup->operations();
@@ -107,6 +122,15 @@ BatchScalingResult refine_batch_scales(
         o.frame = frame_of[row.batch];
         o.intensity = static_cast<double>(row.intensity);
         o.weight = 1.0 / (sigma * sigma);
+        // s = 1/2d, so s² = (1/d²)/4. Uses the original indices: the ASU
+        // reduction above is symmetry, which does not change resolution.
+        const double inv_d2 =
+            crystal.cell.calculate_1_d2(gemmi::Op::Miller{row.h, row.k, row.l});
+        o.s2 = std::isfinite(inv_d2) && inv_d2 > 0.0 ? 0.25 * inv_d2 : 0.0;
+        o.dose = n_frames_total > 1
+                     ? static_cast<double>(o.frame) /
+                           static_cast<double>(n_frames_total - 1)
+                     : 0.0;
         grouped[Miller{h, k, l}].push_back(o);
     }
 
@@ -146,11 +170,12 @@ BatchScalingResult refine_batch_scales(
 
     // Step 1 once up front, so initial_residual is measured against real
     // means rather than zeros.
+    double b_total = 0.0;
     auto update_means = [&]() {
         std::vector<double> num(n_groups, 0.0);
         std::vector<double> den(n_groups, 0.0);
         for (const auto& o : obs) {
-            const double k = scale[o.frame];
+            const double k = scale[o.frame] * decay_factor(o, b_total);
             num[o.group] += o.weight * k * o.intensity;
             den[o.group] += o.weight * k * k;
         }
@@ -159,7 +184,7 @@ BatchScalingResult refine_batch_scales(
         }
     };
     update_means();
-    out.initial_residual = weighted_residual(obs, scale, mean);
+    out.initial_residual = weighted_residual(obs, scale, mean, b_total);
 
     // Alternate: means from scales, then scales from means.
     int iter = 0;
@@ -169,7 +194,7 @@ BatchScalingResult refine_batch_scales(
         std::vector<double> coef_a(n_frames, 0.0);
         std::vector<double> coef_b(n_frames, 0.0);
         for (const auto& o : obs) {
-            const double m = mean[o.group];
+            const double m = mean[o.group] * decay_factor(o, b_total);
             coef_a[o.frame] += o.weight * m * m;
             coef_b[o.frame] += o.weight * m * o.intensity;
         }
@@ -217,6 +242,40 @@ BatchScalingResult refine_batch_scales(
             }
         }
 
+        // The decay term is one parameter and the cost in it is smooth but
+        // not quadratic, so solve it by golden-section search rather than a
+        // normal equation. Done with the scales just updated and the means
+        // from the previous round, which is the same alternating logic.
+        if (settings.refine_decay) {
+            const auto cost = [&](double b) {
+                return weighted_residual(obs, scale, mean, b);
+            };
+            double lo = settings.decay_b_min;
+            double hi = settings.decay_b_max;
+            constexpr double kInvPhi = 0.6180339887498949;
+            double c = hi - kInvPhi * (hi - lo);
+            double d = lo + kInvPhi * (hi - lo);
+            double fc = cost(c);
+            double fd = cost(d);
+            for (int step = 0; step < 60 && (hi - lo) > 1e-4; ++step) {
+                if (fc < fd) {
+                    hi = d;
+                    d = c;
+                    fd = fc;
+                    c = hi - kInvPhi * (hi - lo);
+                    fc = cost(c);
+                } else {
+                    lo = c;
+                    c = d;
+                    fc = fd;
+                    d = lo + kInvPhi * (hi - lo);
+                    fd = cost(d);
+                }
+            }
+            b_total = 0.5 * (lo + hi);
+            out.decay_refined = true;
+        }
+
         update_means();
 
         // Measured after normalisation, against the previous iteration's
@@ -233,7 +292,8 @@ BatchScalingResult refine_batch_scales(
         }
     }
     out.n_iterations = iter;
-    out.final_residual = weighted_residual(obs, scale, mean);
+    out.final_residual = weighted_residual(obs, scale, mean, b_total);
+    out.decay_b_total = b_total;
 
     // Frames that carried no usable observation were set by the penalty
     // alone. Report the count: a large number means the fit is mostly
@@ -262,11 +322,24 @@ BatchScalingResult refine_batch_scales(
 }
 
 std::size_t apply_batch_scales(
+    const crystal::CrystalMetadata& crystal,
     std::vector<crystal::MosflmReflection>& reflections,
     const BatchScalingResult& scales
 ) {
     if (!scales.ok) {
         return 0;
+    }
+    // Dose is the batch's position in the scaled batch list, matching how the
+    // fit defined it, so the correction applied is the one that was refined.
+    std::unordered_map<int, double> dose_of;
+    if (scales.decay_b_total != 0.0 && scales.scale_by_batch.size() > 1) {
+        const double last =
+            static_cast<double>(scales.scale_by_batch.size() - 1);
+        std::size_t i = 0;
+        for (const auto& [batch, unused] : scales.scale_by_batch) {
+            (void)unused;
+            dose_of[batch] = static_cast<double>(i++) / last;
+        }
     }
     std::size_t n = 0;
     for (auto& row : reflections) {
@@ -274,7 +347,22 @@ std::size_t apply_batch_scales(
         if (it == scales.scale_by_batch.end()) {
             continue;
         }
-        const double k = it->second;
+        double k = it->second;
+        if (!(k > 0.0) || !std::isfinite(k)) {
+            continue;
+        }
+        if (scales.decay_b_total != 0.0) {
+            const auto dose = dose_of.find(row.batch);
+            const double inv_d2 = crystal.cell.calculate_1_d2(
+                gemmi::Op::Miller{row.h, row.k, row.l}
+            );
+            if (dose != dose_of.end() && std::isfinite(inv_d2) &&
+                inv_d2 > 0.0) {
+                k *= std::exp(
+                    -2.0 * scales.decay_b_total * dose->second * 0.25 * inv_d2
+                );
+            }
+        }
         if (!(k > 0.0) || !std::isfinite(k)) {
             continue;
         }

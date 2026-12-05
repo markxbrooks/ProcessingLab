@@ -262,9 +262,46 @@ per-frame step, which still does not scale with frame count (λ = 100 hits the
 limit at 300 iterations). That is now a cosmetic issue rather than a
 misleading one, since the fits that matter converge.
 
-**Stage 2 — decay.** One B against accumulated dose. Small, and independent
-enough of K_i to be low-risk.
-*Checkpoint:* high-resolution shells improve; low-resolution barely moves.
+**Stage 2 — decay — DONE 2026-12-04. There is no detectable decay in this
+dataset.** Implemented as one relative B against accumulated dose,
+`exp(−2 B t s²)` with `t` the fraction of the sweep elapsed and `s = 1/2d`:
+`BatchScalingSettings::refine_decay`, `CONTROL SCALE ON DECAY`, off by
+default.
+
+Measured on the full 2400-frame sweep: **B = 0.23 Å² over the whole sweep**,
+and R-meas by shell is unchanged to within 0.02 points everywhere —
+
+| | 9.98 | 5.12 | 3.44 | 2.59 | 2.08 | 1.73 | 1.49 | 1.30 | 1.16 Å |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| unscaled | 29.63 | 20.17 | 21.51 | 21.06 | 27.07 | 38.32 | 63.31 | 85.74 | 96.18 |
+| K only | 17.91 | 8.97 | 10.18 | 10.70 | 19.50 | 33.41 | 61.36 | 85.59 | 96.33 |
+| K + decay | 17.91 | 8.98 | 10.18 | 10.70 | 19.50 | 33.41 | 61.36 | 85.57 | 96.32 |
+
+— including the high-resolution shells where the checkpoint predicted the
+gain. Overall R-meas is marginally *worse* with it on (23.74 → 23.89 at
+λ = 25) and the fit takes about twice as many iterations, so the extra
+parameter costs a little and buys nothing.
+
+**The null result is trustworthy, not a silent failure.** The unit test
+recovers a planted B = 40 Å² to within 1 Å² from a synthetic dose series, so
+the implementation is demonstrably sensitive to decay an order of magnitude
+smaller than typical radiation damage. When it reports 0.23 Å², that is a
+statement about the data.
+
+It is also independently corroborated. §3.2's extract of XDS's own SCALE
+column for this dataset oscillates without drifting — 0.973 → 1.286 → 1.322 →
+1.099 → 0.685 → 0.967 → 1.296 → 1.333 → 1.103 → 0.691, returning to similar
+levels each cycle. That is the signature of a 180° absorption modulation with
+no monotone decline underneath it. XDS sees no decay here either.
+
+**Consequence: keep `DECAY` off, and the remaining headroom is not in Stage
+2.** The 9.98 Å shell still sits at 17.9% against the 8.7% wedge floor, and
+that gap is now unexplained by either the per-frame scale or dose. It is
+either the absorption surface (Stage 3) or the integration model (Phase 3).
+Given that a per-frame scalar already absorbs anything that varies with φ
+alone, Stage 3's remaining job is specifically the *within-frame*,
+detector-position-dependent part — which is a much narrower claim than the
+original scope made for it, and worth sizing before building.
 
 **Stage 3 — absorption surface.** Order-4 harmonics in (φ, ψ). Expect this to
 be fiddly because of the P4 confounding in §4.

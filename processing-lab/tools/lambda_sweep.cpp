@@ -19,6 +19,9 @@
  *       --spacegroup SYMBOL     e.g. "P 4" (default) or a number
  *       --resolution DMAX DMIN  shell range in Å (default 200 1.16)
  *       --shells N              number of shells (default 9)
+ *       --decay                 also refine a relative B against dose
+ *       --per-shell             print every shell for each lambda, not just
+ *                               the two lowest-resolution ones
  *
  * The cell and space group must match the data: they decide which
  * observations are symmetry mates, and therefore what the scales mean. The
@@ -116,6 +119,8 @@ int main(int argc, char** argv) {
     double dmax = 200.0;
     double dmin = 1.16;
     int n_shells = 9;
+    bool refine_decay = false;
+    bool per_shell = false;
     std::vector<double> lambdas;
 
     for (int a = 2; a < argc; ++a) {
@@ -142,6 +147,10 @@ int main(int argc, char** argv) {
         } else if (opt == "--shells") {
             need(1);
             n_shells = std::atoi(argv[++a]);
+        } else if (opt == "--decay") {
+            refine_decay = true;
+        } else if (opt == "--per-shell") {
+            per_shell = true;
         } else if (!opt.empty() && opt[0] == '-') {
             std::cerr << "lambda_sweep: unknown option " << opt << '\n';
             return 2;
@@ -171,17 +180,18 @@ int main(int argc, char** argv) {
         base.shells.empty() ? 0.0 : base.shells.front().d_limit_A;
     const double d_lo2 = base.shells.size() > 1 ? base.shells[1].d_limit_A : 0.0;
 
-    std::printf("%8s %8s %8s %8s %8s %8s %10s %7s %s\n", "lambda", "Rmeas",
-                "R(hi-d)", "R(next)", "I/sig", "CC12", "mean|K-1|", "Kmin",
-                "iters");
-    std::printf("%8s %8.2f %8.2f %8.2f %8.2f %8.2f %10s %7s %s\n", "off",
+    std::printf("%8s %8s %8s %8s %8s %8s %10s %7s %8s %s\n", "lambda",
+                "Rmeas", "R(hi-d)", "R(next)", "I/sig", "CC12", "mean|K-1|",
+                "Kmin", "B(A^2)", "iters");
+    std::printf("%8s %8.2f %8.2f %8.2f %8.2f %8.2f %10s %7s %8s %s\n", "off",
                 base.total.rmeas_pct, rmeas_at(base, d_lo),
                 rmeas_at(base, d_lo2), base.total.mean_isigma,
-                base.total.cc_half_pct, "-", "-", "-");
+                base.total.cc_half_pct, "-", "-", "-", "-");
 
     for (const double lam : lambdas) {
         mosflm::diffraction::BatchScalingSettings cfg;
         cfg.smoothness_lambda = lam;
+        cfg.refine_decay = refine_decay;
         const auto sc =
             mosflm::diffraction::refine_batch_scales(crystal, rows, cfg);
         if (!sc.ok) {
@@ -189,16 +199,49 @@ int main(int argc, char** argv) {
             continue;
         }
         auto scaled = rows;
-        mosflm::diffraction::apply_batch_scales(scaled, sc);
+        mosflm::diffraction::apply_batch_scales(crystal, scaled, sc);
         const auto q = mosflm::diffraction::compute_data_quality(
             crystal, scaled, dmax, dmin, n_shells
         );
-        std::printf("%8.3f %8.2f %8.2f %8.2f %8.2f %8.2f %10.4f %7.3f %d%s\n",
-                    lam, q.total.rmeas_pct, rmeas_at(q, d_lo),
-                    rmeas_at(q, d_lo2), q.total.mean_isigma,
-                    q.total.cc_half_pct, sc.mean_abs_deviation, sc.scale_min,
-                    sc.n_iterations, sc.converged ? "" : "*");
+        std::printf(
+            "%8.3f %8.2f %8.2f %8.2f %8.2f %8.2f %10.4f %7.3f %8.2f %d%s\n",
+            lam, q.total.rmeas_pct, rmeas_at(q, d_lo), rmeas_at(q, d_lo2),
+            q.total.mean_isigma, q.total.cc_half_pct, sc.mean_abs_deviation,
+            sc.scale_min, sc.decay_b_total, sc.n_iterations,
+            sc.converged ? "" : "*");
     }
+    if (per_shell) {
+        std::printf("\nR-meas by shell (high-resolution edge, A)\n%10s", "d");
+        for (const auto& sh : base.shells) {
+            std::printf(" %7.2f", sh.d_limit_A);
+        }
+        std::printf("\n%10s", "off");
+        for (const auto& sh : base.shells) {
+            std::printf(" %7.2f", sh.rmeas_pct);
+        }
+        std::printf("\n");
+        for (const double lam : lambdas) {
+            mosflm::diffraction::BatchScalingSettings cfg;
+            cfg.smoothness_lambda = lam;
+            cfg.refine_decay = refine_decay;
+            const auto sc =
+                mosflm::diffraction::refine_batch_scales(crystal, rows, cfg);
+            if (!sc.ok) {
+                continue;
+            }
+            auto scaled = rows;
+            mosflm::diffraction::apply_batch_scales(crystal, scaled, sc);
+            const auto q = mosflm::diffraction::compute_data_quality(
+                crystal, scaled, dmax, dmin, n_shells
+            );
+            std::printf("%10.3g", lam);
+            for (const auto& sh : q.shells) {
+                std::printf(" %7.2f", sh.rmeas_pct);
+            }
+            std::printf("\n");
+        }
+    }
+
     std::printf("\n* hit the iteration limit."
                 " R(hi-d) is the %.3g A shell, R(next) the %.3g A shell.\n",
                 d_lo, d_lo2);
