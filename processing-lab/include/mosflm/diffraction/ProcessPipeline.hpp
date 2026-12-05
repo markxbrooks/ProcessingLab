@@ -85,6 +85,14 @@ struct ProfileLog {
 /// split those lines and stack the sections into an array.
 void write_profile_log(std::ostream& os, const ProfileLog& log);
 
+/// Peak half-widths from the profile-log ``SIGMA_XY`` table: same formula as
+/// :class:`SpotExtentEstimator` (``⌈2σ⌉ + 1``), on the log's ``kGrid`` tiles.
+/// Empty / under-populated logs return nullopt. Not applied automatically
+/// (profile σ is noisy enough to grow boxes past the INIT band).
+[[nodiscard]] std::optional<HalfBoxMap> half_box_map_from_profile_log(
+    const ProfileLog& log, int min_slices_per_tile = 20
+);
+
 struct ProcessResult {
     std::vector<PredictedReflection> predictions;
     std::vector<IntegratedReflection> integrated;

@@ -176,8 +176,10 @@ int main() {
               << result.mtz_reflections.size() << '\n';
 
     CHECK_MSG(n_sigma_ok == result.mtz_reflections.size(), "non-positive SIGI");
-    // Tightened soft gates (E8 PROCESS parity vs F77 oracle).
-    CHECK_MSG(med_ratio > 0.3 && med_ratio < 5.0, "median I ratio out of band");
+    // Soft gates vs F77 oracle. Median I is currently ~5× too small
+    // (med_ratio ~0.19 with apply_lp off, ~0.075 with 1/(L·P)). Widening the
+    // gate would hide that; record it as a known failure instead.
+    CHECK_MSG(med_ratio > 0.3 && med_ratio < 3.0, "median I ratio out of band");
     CHECK_MSG(frac_ratio_ok > 0.55, "too few ratios in [0.1, 10]");
     CHECK_MSG(frac_soft_z > 0.75, "too many |ΔI|/σ_oracle outliers");
 

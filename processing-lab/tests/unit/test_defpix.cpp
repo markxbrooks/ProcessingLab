@@ -293,6 +293,51 @@ int main() {
         CHECK(!run_defpix(halo_frame(true), hf, g, kHc * 0.172, kHc * 0.172, hs).halo.found);
     }
 
+    // ----- a beamstop disc plus a bright annulus must not shade the ring
+    // or its neighbours (thaumatin ice-ring over-mask at r ≈ 700 px).
+    {
+        constexpr int kW = 1600;
+        constexpr int kC = 800;
+        const auto ice_frame = [&](int f) {
+            DiffractionImage img;
+            img.metadata.width = kW;
+            img.metadata.height = kW;
+            img.pixels.resize(static_cast<std::size_t>(kW * kW));
+            for (int r = 0; r < kW; ++r) {
+                for (int c = 0; c < kW; ++c) {
+                    const double rad = std::hypot(c - kC, r - kC);
+                    double v = 20.0 + (c + r + f) % 3;
+                    if (rad <= 40.0) {
+                        v = 1.0;  // the stop
+                    } else if (rad >= 680.0 && rad <= 720.0) {
+                        v *= 3.0;  // ice ring
+                    }
+                    img.pixels[static_cast<std::size_t>(r) * kW + static_cast<std::size_t>(c)] =
+                        static_cast<std::int32_t>(std::lround(v));
+                }
+            }
+            return img;
+        };
+        mosflm::DetectorGeometry g = geometry();
+        g.nfast = kW;
+        g.nslow = kW;
+        DefpixSettings hs;
+        hs.find_defects = false;
+        const std::vector<int> hf{0, 1, 2, 3, 4};
+        const auto ice = run_defpix(ice_frame, hf, g, kC * 0.172, kC * 0.172, hs);
+        const auto st = [&](int c, int r) {
+            return static_cast<PixelStatus>(
+                ice.status[static_cast<std::size_t>(r) * kW + static_cast<std::size_t>(c)]
+            );
+        };
+        CHECK(st(kC, kC) == PixelStatus::Shaded);           // disc
+        CHECK(st(kC + 20, kC) == PixelStatus::Shaded);
+        CHECK(st(kC + 700, kC) == PixelStatus::Trusted);    // annulus
+        CHECK(st(kC + 640, kC) == PixelStatus::Trusted);    // inside neighbour
+        CHECK(st(kC + 760, kC) == PixelStatus::Trusted);    // outside neighbour
+        CHECK(st(kC, kC + 700) == PixelStatus::Trusted);
+    }
+
     // ----- a bright patch beside a beamstop arm far from the beam is halo
     // (masked), but only the halo at the beam sets the radius (the
     // low-resolution limit)

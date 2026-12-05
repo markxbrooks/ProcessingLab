@@ -417,9 +417,10 @@ DataQualityReport compute_data_quality(
     int n_sysabs_isigi = 0;
 
     for (const auto& row : reflections) {
-        // Any non-zero FLAG is a MOSFLM misfit (Aimless rejects it). Bit 4
-        // is set only for a profile intensity below −5σ, so a weak negative
-        // measurement is written with flag 0 and kept here.
+        // Any non-zero FLAG is a misfit for these tables. Bit 4 is PROCESS
+        // profile I < −5σ and/or a CORRECT symmetry-mate outlier; a merely
+        // weak negative I is written with flag 0 and kept here. Aimless
+        // rejects Mosflm bits 1, 2, 4, 8, 16, 32 only (not e.g. 128).
         if (row.flag != 0) {
             ++report.n_rejected_misfits;
             continue;
@@ -618,6 +619,8 @@ std::vector<ImageRmeasStats> compute_image_rmeas(
     result.reserve(by_image.size());
     for (auto& [batch, sums] : by_image) {
         (void) batch;
+        sums.stats.numerator = sums.numerator;
+        sums.stats.denominator = sums.denominator;
         if (sums.denominator > 0.0) {
             sums.stats.rmeas_pct = 100.0 * sums.numerator / sums.denominator;
         }

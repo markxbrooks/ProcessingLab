@@ -125,6 +125,9 @@ struct ControlState {
     double yscale{1.0};
     double tilt_mrad{0.0};
     double twist_mrad{0.0};
+    /// Goniometer axis ``n = normalize(1, ay, az)`` in the predictor frame.
+    double spindle_ay{0.0};
+    double spindle_az{0.0};
     bool use_rotmat2{false};
     /// If true, widen Ewald acceptance with mosaic (indexing-style). PROCESS
     /// default is false (REEK); set ``WIDEN_EWALD ON`` for insulin oracle.
@@ -153,8 +156,9 @@ struct ControlState {
     /// ``SCALE ON DECAY``). Off by default.
     bool scale_decay{false};
     /// Flag leave-one-out symmetry-mate outliers in CORRECT (CONTROL
-    /// ``OUTLIER ON|OFF [z]``). On by default: sets FLAG bit 128; intensities
-    /// unchanged. Quality tables and Aimless both skip non-zero FLAG.
+    /// ``OUTLIER ON|OFF [z]``). On by default: sets FLAG bit 4 (Aimless
+    /// ``Negative < 5σ``); intensities unchanged. Quality tables skip any
+    /// non-zero FLAG; Aimless rejects bit 4.
     bool reject_outliers{true};
     /// ``|I − Ī_loo| / σ`` cut for :member:`reject_outliers` (default 3).
     double outlier_z_cut{3.0};
@@ -172,7 +176,7 @@ struct ControlState {
     double last_block_xy_rms_px{0.0};
     /// Consecutive block refines with xy RMS ≤ 0.55 px.
     int good_xy_blocks{0};
-    /// φ covered so far in PROCESS (deg); upward MOSAIC freezes past ~180°.
+    /// φ covered so far in PROCESS (deg); used to freeze upward MOSAIC.
     double process_phi_covered_deg{0.0};
     /// Auto-write GXPARM.XDS after PROCESS (default ON). Override path with
     /// ``XPARMOUT``; disable with ``XPARMOUT OFF``.
@@ -187,6 +191,7 @@ struct ControlState {
     bool refine_distance{true};
     bool refine_beam{true};
     bool refine_tilt_twist{true};
+    bool refine_spindle_axis{true};
     /// Largest residual (px) at which a block or sweep refinement may be
     /// applied to the live geometry. Block fits reach 0.45-0.55 px on good
     /// data and the peak box is +/-3 px, so a fit accepted above this still

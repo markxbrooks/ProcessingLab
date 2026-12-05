@@ -35,6 +35,12 @@ MosflmReflection obs(int h, int k, int l, int batch, double i, double sigma) {
 }  // namespace
 
 int main() {
+    // Aimless rejects Mosflm FLAG bits 1, 2, 4, 8, 16, 32 only. Bit 128 was
+    // kept, so CORRECT outliers were merged; lock the constant to that set.
+    CHECK((kIbadSymmetryOutlier & 0x3F) != 0);
+    CHECK((kIbadSymmetryOutlier & ~0x3F) == 0);
+    CHECK(kIbadSymmetryOutlier == 4);
+
     const auto crystal =
         CrystalMetadata::from_parameters(58.0, 58.0, 150.0, 90.0, 90.0, 90.0, "P 4");
 

@@ -84,6 +84,10 @@ struct PredictionSettings {
     /// Scale applied to mosaic+divergence when widening the Ewald gate
     /// (1 = full; 0.5 ≈ REEK-like PROCESS for insulin).
     double mosaic_ewald_scale{1.0};
+    /// Goniometer axis in the predictor frame: ``n = normalize(1, ay, az)``.
+    /// Zero is rotation about +X.
+    double spindle_ay{0.0};
+    double spindle_az{0.0};
     /// When true, the on-detector test uses ``panel_beam_*`` and the real
     /// panel rectangle. When false, a square centered on the beam (legacy
     /// fixtures whose beam sits at the panel centre).
@@ -117,7 +121,8 @@ struct PredictionResult {
 
 /// Reflection prediction for stills and fine-sliced oscillations.
 ///
-/// Frame: incident ``s0 = (0,0,1/λ)``, spindle rotation about +X, flat detector
+/// Frame: incident ``s0 = (0,0,1/λ)``, spindle rotation about
+/// ``n = normalize(1, spindle_ay, spindle_az)`` (default +X), flat detector
 /// at ``z = distance`` via :meth:`DetectorGeometry::lab_to_detector_mm`.
 ///
 /// Oscillation: sample φ in ``[scan.phi_start, scan.phi_end]`` using

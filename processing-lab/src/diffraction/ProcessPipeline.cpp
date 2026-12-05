@@ -10,16 +10,19 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace mosflm::diffraction {
 namespace {
 
-/// F77 IGFLAG / IBAD bit mask (WRMTZ write policy). Aimless rejects any
-/// non-zero flag, and reads these bits with MOSFLM's meanings.
+/// F77 IGFLAG / IBAD bit mask (WRMTZ write policy). Aimless rejects FLAG
+/// bits 1, 2, 4, 8, 16 and 32 (only); any other bit is kept.
 constexpr int kIbadBgratio = 1;
 constexpr int kIbadPkratio = 2;
-/// Set only when the profile intensity is below −5σ (MOSFLM
+/// Set when the profile intensity is below −5σ (MOSFLM
 /// ``ISPOTPRO < -5*ISIGPRO``). A merely negative I is a weak measurement.
+/// CORRECT symmetry-mate outliers also use this bit (``kIbadSymmetryOutlier``)
+/// so Aimless rejects them; there is no ``KEEP`` override for bit 4.
 constexpr int kIbadNegProfile = 4;
 constexpr int kIbadBgGradient = 8;
 /// MOSFLM OVRLFIT: a saturated pixel under the peak. Aimless reports bit
@@ -35,17 +38,6 @@ constexpr int kFlagSpatialOverlap = 512;
 constexpr double kPkratioLimit = 5.0;
 constexpr double kNegProfileSigma = 5.0;
 
-/// Rotation about the predictor spindle (+X), same sense as
-/// :class:`ReflectionPredictor`.
-Eigen::Matrix3d rotation_about_x_deg(double phi_deg) {
-    const double r = phi_deg * (3.14159265358979323846 / 180.0);
-    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
-    R(1, 1) = std::cos(r);
-    R(1, 2) = -std::sin(r);
-    R(2, 1) = std::sin(r);
-    R(2, 2) = std::cos(r);
-    return R;
-}
 
 /// MOSFLM ``GOODFIT`` packing (PROCESS, ``unoptimizable.f``):
 /// ``INT(MIN(BGRATIO·10, 99)) + NINT(PKRATIO·100)·100 + gradient``, the
@@ -162,24 +154,23 @@ bool ProfileLog::empty() const {
     return sum.empty() || std::accumulate(n.begin(), n.end(), 0) == 0;
 }
 
-void write_profile_log(std::ostream& os, const ProfileLog& log) {
-    if (log.empty()) {
-        return;
-    }
+namespace {
+
+/// Per-region spot σ_xy (px) and σ_φ (deg) from a profile log.
+void profile_region_sigmas(
+    const ProfileLog& log,
+    std::array<double, ProfileLog::kGrid * ProfileLog::kGrid>& sxy,
+    std::array<double, ProfileLog::kGrid * ProfileLog::kGrid>& sphi
+) {
     constexpr int kNphi = ProfileLog::kNphi;
-    constexpr int kGrid = ProfileLog::kGrid;
-    constexpr int kRegions = kGrid * kGrid;
+    constexpr int kRegions = ProfileLog::kGrid * ProfileLog::kGrid;
     const int side = 2 * log.half + 1;
     const int np = side * side;
     const auto at = [&](int reg, int ip, int k) {
         return log.sum[static_cast<std::size_t>((reg * kNphi + ip) * np + k)];
     };
-    const int n_total = std::accumulate(log.n.begin(), log.n.end(), 0);
-
-    // Spot σ (pixels) and rocking σ (degrees) per region from the moments of
-    // the positive part of the summed profile (φ binned in whole images).
-    std::array<double, kRegions> sxy{};
-    std::array<double, kRegions> sphi{};
+    sxy = {};
+    sphi = {};
     for (int reg = 0; reg < kRegions; ++reg) {
         double w = 0.0, mx = 0.0, my = 0.0, mp = 0.0;
         double vx = 0.0, vy = 0.0, vp = 0.0;
@@ -216,6 +207,98 @@ void write_profile_log(std::ostream& os, const ProfileLog& log) {
             sphi[static_cast<std::size_t>(reg)] = std::sqrt(vp / w) * log.osc_deg;
         }
     }
+}
+
+}  // namespace
+
+std::optional<HalfBoxMap> half_box_map_from_profile_log(
+    const ProfileLog& log, int min_slices_per_tile
+) {
+    if (log.empty() || log.width < 1 || log.height < 1) {
+        return std::nullopt;
+    }
+    constexpr int kGrid = ProfileLog::kGrid;
+    constexpr int kRegions = kGrid * kGrid;
+    std::array<double, kRegions> sxy{};
+    std::array<double, kRegions> sphi{};
+    profile_region_sigmas(log, sxy, sphi);
+    HalfBoxMap map;
+    map.n_bins_x = kGrid;
+    map.n_bins_y = kGrid;
+    map.detector_width = log.width;
+    map.detector_height = log.height;
+    map.fallback = std::clamp(log.half, 2, 14);
+    map.half_box.assign(static_cast<std::size_t>(kRegions), -1);
+    int n_ok = 0;
+    double sum_half = 0.0;
+    for (int reg = 0; reg < kRegions; ++reg) {
+        if (log.n[static_cast<std::size_t>(reg)] < min_slices_per_tile ||
+            !(sxy[static_cast<std::size_t>(reg)] > 0.0)) {
+            continue;
+        }
+        // Same box rule as SpotExtentEstimator: ⌈2σ⌉ + 1.
+        const int half = static_cast<int>(std::ceil(
+                             2.0 * sxy[static_cast<std::size_t>(reg)]
+                         )) +
+                         1;
+        map.half_box[static_cast<std::size_t>(reg)] =
+            std::clamp(half, 2, 14);
+        sum_half += map.half_box[static_cast<std::size_t>(reg)];
+        ++n_ok;
+    }
+    if (n_ok == 0) {
+        return std::nullopt;
+    }
+    map.fallback = std::clamp(
+        static_cast<int>(std::lround(sum_half / static_cast<double>(n_ok))),
+        2, 14
+    );
+    // Nearest measured tile for empty cells (same fill as SpotExtentEstimator).
+    std::vector<int> measured;
+    for (int reg = 0; reg < kRegions; ++reg) {
+        if (map.half_box[static_cast<std::size_t>(reg)] >= 0) {
+            measured.push_back(reg);
+        }
+    }
+    for (int reg = 0; reg < kRegions; ++reg) {
+        if (map.half_box[static_cast<std::size_t>(reg)] >= 0) {
+            continue;
+        }
+        const int ix = reg % kGrid;
+        const int iy = reg / kGrid;
+        const int near = *std::min_element(
+            measured.begin(), measured.end(), [&](int a, int b) {
+                const int ax = a % kGrid;
+                const int ay = a / kGrid;
+                const int bx = b % kGrid;
+                const int by = b / kGrid;
+                return std::abs(ax - ix) + std::abs(ay - iy) <
+                       std::abs(bx - ix) + std::abs(by - iy);
+            }
+        );
+        map.half_box[static_cast<std::size_t>(reg)] =
+            map.half_box[static_cast<std::size_t>(near)];
+    }
+    return map;
+}
+
+void write_profile_log(std::ostream& os, const ProfileLog& log) {
+    if (log.empty()) {
+        return;
+    }
+    constexpr int kNphi = ProfileLog::kNphi;
+    constexpr int kGrid = ProfileLog::kGrid;
+    constexpr int kRegions = kGrid * kGrid;
+    const int side = 2 * log.half + 1;
+    const int np = side * side;
+    const auto at = [&](int reg, int ip, int k) {
+        return log.sum[static_cast<std::size_t>((reg * kNphi + ip) * np + k)];
+    };
+    const int n_total = std::accumulate(log.n.begin(), log.n.end(), 0);
+
+    std::array<double, kRegions> sxy{};
+    std::array<double, kRegions> sphi{};
+    profile_region_sigmas(log, sxy, sphi);
 
     os << "\n SPOT SIZE AND ROCKING WIDTH FROM " << std::setw(7) << n_total
        << " STRONG REFLECTION SLICES AT " << kRegions
@@ -694,10 +777,14 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
             // Rotation-method LP: s1 from UB·h rotated to the reflecting φ.
             const double lam = request.detector.wavelength_A;
             const Eigen::Vector3d s0(0.0, 0.0, lam > 0.0 ? 1.0 / lam : 1.0);
+            const Eigen::Vector3d axis = spindle_axis_unit(
+                request.prediction.spindle_ay, request.prediction.spindle_az
+            );
             const Eigen::Vector3d s1 =
-                s0 + rotation_about_x_deg(mid) * orientation.miller_to_lab(r.h, r.k, r.l);
+                s0 + rotation_about_axis_deg(axis, mid) *
+                         orientation.miller_to_lab(r.h, r.k, r.l);
             const double corr = rotation_lp_correction(
-                s0, s1, Eigen::Vector3d::UnitX(), Eigen::Vector3d::UnitY(),
+                s0, s1, axis, Eigen::Vector3d::UnitY(),
                 request.integration.polarization_fraction
             );
             row.intensity = static_cast<float>(row.intensity * corr);

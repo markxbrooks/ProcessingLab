@@ -258,7 +258,7 @@ mis-calibrated threshold, as predicted. The error model now fits
   57.7%; evidence paths are session directories under `~/Downloads`, which will
   not be verifiable in a month.
 
-### D11 — R-factors are divided by Σ|I| while the header claims ΣI
+### D11 — R-factors are divided by Σ|I| while the header claims ΣI — **FIXED**
 
 Found while putting PL and XDS on common bins (`CURRENT_STATUS.md` §2.1).
 `finalize_shell` in `DataQualityStats.cpp` accumulates `sum_i_abs += |I|` and
@@ -281,11 +281,19 @@ than the same data on XDS's definition:
 This is not a rounding difference: the edge shell is reported at a third of its
 value on XDS's convention. Every high-resolution comparison in this repository
 that puts a PL R-factor beside an XDS one is affected, and all of them flatter
-PL. Either divide by ΣI, or change the header and state the convention
-wherever XDS is quoted alongside. The headline total moves only 18.7% → 19.1%,
-so this is a reporting fix, not a regression.
+PL.
 
-### D12 — multiplicity-2 groups are never screened for outliers
+**Fixed.** `finalize_shell` now accumulates the signed sum, and the per-image
+R-meas path with it — its doc comment promises "the same filters and
+denominator as the cumulative PROCESS data-quality report", so the two cannot
+diverge. Where ΣI is non-positive the ratio has no meaning, so the existing
+−99.9 sentinel is reported rather than a number of the wrong sign, and the
+table header now says so. Measured on the full sweep: the headline moves
+**18.7% → 19.3%** and the 1.16 Å shell **94.7% → 281.2%**, matching the
+independent recomputation (278.4%) to within the I/σ ≥ −3 subset filter.
+A reporting correction, not a regression.
+
+### D12 — multiplicity-2 groups are never screened for outliers — **FIXED**
 
 `OutlierRejectionSettings::min_group_size = 3` is correct for leave-one-out,
 but it means pairs are skipped entirely rather than handled another way. On
@@ -294,12 +302,34 @@ beamstop-shadow doublet at d = 41 Å with I = −0.0 and 15.3 at σ ≈ 0.02 —
 **99.95%** of the 9.99 Å shell's reported χ² of 151.6. Without the doublets
 that shell is χ² = 1.03.
 
-A pair cannot support leave-one-out, but it can support the symmetric test
-`|I₁ − I₂| / √(σ₁² + σ₂²)`, flagging both members when it fires. 26,052
-observations sit in doublets dataset-wide. The global error model is
-unaffected (`a` moves 0.0006, mean χ² 0.005 between `min_group_size` 2 and 3),
-so this is about the χ² diagnostic being unreadable and about not shipping a
-760σ disagreement, not about the headline.
+**Fixed.** A pair cannot support leave-one-out — dropping one member leaves a
+singleton no later pass can check — but it can support the symmetric test
+`|I₁ − I₂| / √(σ₁² + σ₂²)`, flagging **both** members when it fires, since
+nothing in the group says which one is wrong. New `screen_pairs` setting,
+default on; `min_group_size` keeps its documented meaning for the
+leave-one-out path only. `n_rejected_pairs` and `n_groups_pairs` are reported
+separately so the log stays honest about which mechanism rejected what.
+
+Measured on the full sweep, the effect is small in rejections and large in
+diagnostics:
+
+- 12,949 multiplicity-2 groups screened; the test fires on **29** of them
+  (58 observations, 0.004% of the data). R-meas does not move.
+- `CHI2_BY_SHELL` becomes usable: the 9.99 Å shell goes **151.6 → 1.64** and
+  the whole column is 0.80–1.69, total 1.10.
+- The fitted **`b` collapses to zero** — `a = 0.914, b = 1.778e-3` becomes
+  `a = 1.062, b = 0`. Those 58 observations were generating PL's entire
+  intensity-proportional σ term.
+
+> **Correction to this entry as first written.** It claimed the global error
+> model was unaffected, citing a refit on `correct.mtz` returning `b = 0`.
+> That test was circular — `correct.mtz` holds σ that already have `b` folded
+> in, so it could not have detected the effect. The full-sweep run is the
+> valid test and says the opposite.
+
+One pre-existing assertion encoded the old behaviour ("Groups of size 2 are
+not scored", on 50 vs 500 at σ = 1, a 318σ disagreement). It is now the
+regression test for the fix rather than deleted.
 
 ---
 

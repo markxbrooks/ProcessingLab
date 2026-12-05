@@ -552,8 +552,11 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         // Signed k keeps E[var] unbiased for weak spots; max(k, 0) overstates
         // σ when the true I is ~0.
         const double k_fit = numer / pr4_valid;
+        // A negative k from a weak fluctuation must not cancel the
+        // background term and drive var to the 1e-6 floor (SIGIPR then
+        // reads as a few percent of SIGI).
         const double var_k_peak =
-            std::max(p2b_valid + k_fit * p3_valid, 0.0) /
+            std::max(p2b_valid + std::max(k_fit, 0.0) * p3_valid, 0.0) /
             (pr4_valid * pr4_valid);
         const double dk_db = p_valid / pr4_valid;
         const double var_k_bg =

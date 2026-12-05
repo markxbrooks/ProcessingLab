@@ -12,7 +12,9 @@ tranche (build/test state, two blocking defects, measured before/after)
 `session_20261204_phase3_phidomain` (Phase 3),
 `session_20261204_phase4_polish` (Phase 3 polish + Phase 4),
 `session_20261204_close15a` (honest σ + mid-res levers),
-`session_20261204_residual` (MOSAIC φ≥90 freeze, profile A/B, post-sweep cell)
+`session_20261204_residual` (MOSAIC φ≥90 freeze, profile A/B, post-sweep cell),
+`session_20261204_weakdose_final` (dose/SIGMA_XY A/Bs + scaled cumulative),
+`session_20261204_ringmask` (DEFPIX inner-shadow, radius-stratified Global, spindle axis, profile σ)
 
 ---
 
@@ -20,50 +22,55 @@ tranche (build/test state, two blocking defects, measured before/after)
 
 ProcessingLab is a credible, well-structured spot-finding, indexing and
 integration engine. ~33 kLOC of C++20 across `processing-lab/src`, 80 test
-files / 89 registered CTest cases, real provenance tracking, and a working
+files / 89 registered CTest cases (88 pass; `insulin_isi` is a known
+failure), real provenance tracking, and a working
 XDS/Xia2/MOSFLM interoperability layer. Indexing is in good shape: the
 reference sweep indexes to tP with the correct cell, and block-level geometry
 refinement reaches 0.45–0.5 px positional RMS, which is as good as XDS's
 0.45–0.57 px.
 
-Phases 1–4, close-1.5Å, and the residual tranche are in. Headline
-SCALE+OUTLIER R-meas, **re-measured on the committed tree c596fe7**, is
-**18.7%** after rejection (**20.6%** before, `nrej` **11,506 = 0.83%**) vs XDS
-**14.6%** — gap **4.1 pts** on PL's own R-factor convention, **4.5 pts** when
-both are put on XDS's (§2.1). The 1.49 Å shell is **+3.4** vs XDS (was +6.5 at
-Phase 3). Phase 4’s thin-σ / 6.7% nrej regression stays fixed (nrej
-**0.83%**, I/σ **7.48**). Residual levers (delayed MOSAIC freeze, profile A/B,
-post-sweep cell) were measured and did not move the headline further on this
-set.
+Phases 1–4, close-1.5Å, residual, weak-dose diagnostics, and the ring-mask /
+edge-geometry tranche are in. Headline SCALE+OUTLIER R-meas on the current
+tree is **17.5%** after rejection (**18.8%** before, `nrej` **9,591 =
+0.68%**) against XDS **14.6%** — a gap of **2.9 pts**, like-for-like on
+signed ΣI. The previously quoted 19.3% was the weak-dose baseline before
+DEFPIX stopped masking the ice-ring band and Global refine gained a spindle
+axis.
 
 The per-shell comparison in §2.1 relocates the remaining gap: PL is within
-**4–8%** of XDS out to 1.73 Å and degrades to **1.5×** at 1.31 Å and **3.3×**
-at the edge. The per-frame scale is effectively solved (r = 0.917 against
-XDS's per-image SCALE, §2.2). The two open items are weak-data integration and
-a mosaicity that does not grow with dose while XDS's grows 57%.
+**2–6%** of XDS out to 1.73 Å and degrades to **1.4×** at 1.31 Å and **2.7×**
+at the edge. The 4.5–3.42 Å observation hole is closed (PL/XDS 0.92–0.93).
+The per-frame scale is effectively solved (r = 0.917 against XDS's per-image
+SCALE, §2.2). What remains is weak-data integration (matched I ratio still
+falls from 1.36 at 1.55 Å to 0.80 at 1.22 Å) and a mosaicity that does not
+grow with dose while XDS's grows 57%.
 
-**Reviewed 2026-12-04 — three qualifications on the above**
+**Reviewed 2026-12-04 — qualifications on the above**
 (`doc/critique_phase3_phase4.md`):
 
-1. **The suite is 87/89, not green.** `run_modes` fails on a stale
-   `MOSAIC 0.15` literal (the seed deliberately moved to 0.05°);
-   `insulin_isi` fails at `med_I_ratio = 0.191` against a 0.3–5.0 gate. The
-   tranche also did not build until a mid-struct field insertion in
-   `ProcessPipeline.hpp` was reconciled with the positional `ProcessRequest`
-   initialiser in `test_cbf_process_compare.cpp`.
-2. **The 18.5% headline, re-measured on the committed tree: 18.7%.**
-   (The original concern — that the MOSAIC upward-freeze condition changed
-   after the run, φ≈15° → φ≥90° — was overstated: the residual tranche already
-   used the φ≥90 freeze. It applies only to the earlier Close-1.5Å run.)
-   Full 2400 frames on c596fe7, with both CORRECT-module fixes:
-   **before rejection 20.6%**, **after 18.7%**, `nrej` **11,506 (0.83%)**,
-   I/σ 7.48, CC½ 99.7%, completeness 84.2%, error model
-   **a = 0.914, b = 1.778e-3** (mean χ² 1.02). The LOO-variance fix cut
-   rejections 15,117 → 11,506 (−24%) at a cost of +0.2 points, confirming the
-   pre-fix figure was flattered by over-rejection. Gap to XDS **4.1 pts**
-   on PL's own R-factor convention, **4.5 pts** on XDS's — see §2.1.
-3. **The ≈1.5 Å attribution rests on a mismatched shell pair** — see the
-   caveat under the Phase 3 shell table. It may invert when rebinned.
+1. **`insulin_isi` is a known failure.** The 0.3 gate is restored; median I
+   vs the F77 oracle is ~5× too small (`med_ratio` ~0.19 with `apply_lp`
+   off, ~0.075 with 1/(L·P)). The LP fix stands. `run_modes` emits the
+   AUTOSIGMA-refined mosaicity when the previous run stored one, the 0.05°
+   seed otherwise (a 1-frame insulin run typically never refines it).
+2. **Headline on signed-ΣI (XDS convention): 17.5%.** Full 2400 frames
+   (`session_20261204_ringmask/03-integrate-full`): **after 17.5%**,
+   **before 18.8%**, `nrej` **9,591 (0.68%)**, I/σ **8.18**, CC½ 99.8%,
+   MOSAIC freeze **0.060°** at φ≈109°, AXIS **3.49/−0.90 mrad**. Gap to
+   XDS **2.9 pts**, like-for-like. Compare-tool output is
+   `03-integrate-full/compare_xds_obs.txt`.
+
+   - LOO variance fix, D11 (ΣI denom), D12 (mult-2 screen) as before.
+   - **`SCALED_CUMULATIVE_RMEAS`** now emits after SCALE+OUTLIER (image 1
+     23.9%, final **17.5%** over 2400 images) for comparison with XDS’s
+     flat 14.1–14.9% DATA_RANGE curve.
+3. **Weak-data / dose-mosaic A/Bs.** The only clean A/B is the post-φ=180
+   dose rise 0.068→0.075°: headline-neutral (19.3% both; NEWALD slightly
+   higher). The v1–v3 23–28% regressions changed several levers per run
+   (MOSAIC policy, SIGMA_XY box apply, bg-reject, radial residual) and
+   none was isolated; the radial-beam attribution is unsupported (the run
+   with that term off was 28.3%). Freeze-only policy kept; SIGMA_XY apply
+   and the radial residual term are removed.
 
 Two defects found in the new CORRECT modules are fixed in this commit: a
 leave-one-out variance omission that made the outlier threshold
@@ -71,9 +78,13 @@ multiplicity-dependent and let the error model mistake a multiplicity factor
 for a σ deficiency, and a `return 0;` in `test_outlier_rejection.cpp` that made
 every assertion in that file cosmetic.
 
-The honest summary: **geometry and CORRECT are close; the residual is
-mid/high-res intensity quality, though its attribution to ≈1.5 Å specifically
-is not yet established.**
+The honest summary: **CORRECT is close; the ice-ring mask is closed; weak
+shells still dominate the leftover 2.9 pts.** DEFPIX no longer shades the
+4.2–3.5 Å band (0% Shaded at r = 620–760 px). Predicted-minus-observed rms
+against XDS XOBS is 0.28 px beyond 3.42 Å, 0.79 px at 1.73 Å (gate 0.8)
+and 1.42 px at 1.55 Å. Profile-fit σ (`max(k_fit, 0)`) keeps
+`SIGIPR < 0.25·SIGI` under 1% through 1.41 Å; IPR χ² and the IPR/I scale
+are still not usable as a stored intensity.
 
 ---
 
@@ -117,59 +128,83 @@ So after downstream scaling ProcessingLab lands within ~1.3× of XDS on a
 short wedge. The catastrophic full-sweep number is something else, and the
 next section identifies it.
 
-### 2.1 Like-for-like against XDS on the committed tree (2026-12-04)
+### 2.1 Like-for-like against XDS on the current tree (2026-12-04)
 
-Both programs on the full 2400 frames, P4, from the same `XPARM.XDS`.
-PL: `remeasure_out/` on c596fe7. XDS:
+Both programs on the full 2400 frames, P4. PL:
+`session_20261204_ringmask/03-integrate-full` (DEFPIX inner-shadow, radius-
+stratified Global, spindle axis, `max(k_fit,0)`). XDS:
 `session_20261028_200001/03-integrate/xds`, `DATA_RANGE=1 2400`.
 
-**Two conventions must be separated first.** PL's `DataQualityStats` divides
-its R-factors by **Σ|I|** while its own table header — copied verbatim from
-XDS — states `SUM(I(h,i))`. Where most intensities are positive the two agree;
-in the weak shells, where roughly half are negative, Σ|I| ≫ ΣI and PL's
-R-factors come out **far smaller than the same data on XDS's convention**
-(last shell: 94.7% reported, 278.4% on XDS's definition). Every per-shell
-comparison below is therefore recomputed from `correct.mtz` on the signed
-denominator, in XDS's own shell limits. The recomputation reproduces PL's
-published table to ≤1 point when run with Σ|I|, which is what validates it.
+**A convention mismatch had to be fixed first (D11).** PL's
+`DataQualityStats` divided its R-factors by **Σ|I|** while its own table
+header — copied verbatim from XDS — states `SUM(I(h,i))`. Where most
+intensities are positive the two agree; in the weak shells, where roughly half
+are negative, Σ|I| ≫ ΣI and PL's R-factors came out **far smaller than the
+same data on XDS's convention** — the 1.16 Å shell read 94.7% where the signed
+denominator gives 281.2%. Every PL-vs-XDS high-resolution comparison in this
+repository was affected and all of them flattered PL. `finalize_shell` now
+accumulates the signed sum, and reports the existing −99.9 sentinel where it
+is non-positive. The figures below are on that convention on both sides.
 
 | Statistic | ProcessingLab | XDS | difference |
 | --- | --- | --- | --- |
-| Observations | 1,372,096 | 1,499,426 | −8.5% |
-| Unique | 142,877 | 145,542 | −1.8% |
-| Multiplicity | 9.60 | 10.30 | −7% |
-| Completeness | 84.2% | 84.4% | −0.2 pts |
-| Rejected | 11,506 (0.83%) | 5,370 (0.36%) | 2.3× |
-| **R-meas** (each program's own convention) | **18.7%** | **14.6%** | **+4.1 pts** |
-| **R-meas** (both on XDS's convention) | **19.1%** | **14.6%** | **+4.5 pts** |
-| I/σ | 6.99 | 7.99 | −13% |
-| CC½ | 99.7% | 99.9% | −0.2 |
+| Observations | 1,399,552 | 1,499,426 | −6.7% |
+| Unique | 143,331 | 145,542 | −1.5% |
+| Completeness | 84.5% | 84.4% | +0.1 pts |
+| Rejected | 9,591 (0.68%) | 5,370 (0.36%) | 1.8× |
+| **R-meas** | **17.5%** | **14.6%** | **+2.9 pts** |
+| R_obs | 16.7% | 14.0% | +2.7 pts |
+| I/σ | 8.18 | 7.99 | +2% |
+| CC½ | 99.8% | 99.9% | −0.1 |
 
 **By resolution, common bins and common convention.** The gap is not uniform —
 it is negligible for strong data and grows monotonically as I/σ falls:
 
-| d_hi (Å) | PL obs | XDS obs | PL mult | XDS mult | PL R-meas | XDS R-meas | ratio | PL I/σ | XDS I/σ |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 3.42 | 60,905 | 94,070 | 9.62 | 14.04 | 5.5% | 5.3% | 1.04 | 33.11 | 43.32 |
-| 2.44 | 156,569 | 167,912 | 13.37 | 14.23 | 9.6% | 9.1% | 1.05 | 24.82 | 27.27 |
-| 1.99 | 203,853 | 212,600 | 13.21 | 14.04 | 17.2% | 16.2% | 1.06 | 14.54 | 15.90 |
-| 1.73 | 232,054 | 250,597 | 13.15 | 13.99 | 31.0% | 28.6% | 1.08 | 7.68 | 8.32 |
-| 1.55 | 260,633 | 280,619 | 13.02 | 13.84 | 55.6% | 49.7% | 1.12 | 3.82 | 4.10 |
-| 1.41 | 250,057 | 256,336 | 10.69 | 11.47 | 94.1% | 75.7% | **1.24** | 1.74 | 1.97 |
-| 1.31 | 137,959 | 158,539 | 6.16 | 6.73 | 158.8% | 104.6% | **1.52** | 0.67 | 0.87 |
-| 1.22 | 61,143 | 65,177 | 3.13 | 3.37 | 271.6% | 127.1% | **2.14** | 0.25 | 0.49 |
-| 1.15 | 8,998 | 13,576 | 1.41 | 1.60 | 423.0% | 127.5% | **3.32** | 0.09 | 0.42 |
-| total | 1,372,171 | 1,499,426 | 9.60 | 10.30 | 19.1% | 14.6% | 1.31 | 6.98 | 7.99 |
+| d_hi (Å) | PL obs | XDS obs | PL/XDS | PL R-meas | XDS R-meas | ratio | Rm(IPR) | tinyσ% |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 3.42 | 87,179 | 94,070 | 0.93 | 5.4% | 5.3% | 1.02 | 11.8% | 0.04 |
+| 2.44 | 157,336 | 167,912 | 0.94 | 9.5% | 9.1% | 1.04 | 13.4% | 0.01 |
+| 1.99 | 204,416 | 212,600 | 0.96 | 17.0% | 16.2% | 1.05 | 21.3% | 0.02 |
+| 1.73 | 232,400 | 250,597 | 0.93 | 30.4% | 28.6% | 1.06 | 32.3% | 0.03 |
+| 1.55 | 260,715 | 280,619 | 0.93 | 54.1% | 49.7% | 1.09 | 53.1% | 0.14 |
+| 1.41 | 249,917 | 256,336 | 0.98 | 90.2% | 75.7% | **1.19** | 85.1% | 0.72 |
+| 1.31 | 137,636 | 158,539 | 0.87 | 146.7% | 104.6% | **1.40** | 145.5% | 5.58 |
+| 1.22 | 61,036 | 65,177 | 0.94 | 232.9% | 127.1% | **1.83** | 241.2% | 11.45 |
+| 1.15 | 8,944 | 13,576 | 0.66 | 349.0% | 127.5% | **2.74** | 401.6% | 19.89 |
+| total | 1,399,579 | 1,499,426 | 0.93 | 17.31% | 14.6% | 1.19 | 19.43% | — |
 
-Two distinct deficits, not one:
+(Recomputed from `correct.mtz` in XDS's shell limits, `compare_xds_obs.py`.
+The total, 17.31%, differs from the 17.5% PL prints only by that rebinning.
+`tinyσ%` is the fraction of observations with `SIGIPR < 0.25·SIGI`.)
 
-1. **Weak data (d < 1.55 Å).** PL's integration degrades relative to XDS
-   exactly where I/σ → 0, reaching 3.3× at the edge. Out to 1.73 Å PL is
-   within 8% of XDS. This localises the remaining work to background
-   estimation and profile fitting at low signal, not to the geometry.
-2. **The lowest-resolution shell**, where PL records only **65%** of XDS's
-   observations at 3.42 Å (60,905 vs 94,070; multiplicity 9.62 vs 14.04).
-   PL's own `CHI2_BY_SHELL` also reports **χ² = 151.6** in the 9.99 Å shell
+Two distinct deficits, re-measured after this tranche:
+
+1. **Weak data (d < 1.55 Å).** PL's integration still degrades relative to
+   XDS where I/σ → 0, now **1.19×** at 1.41 Å (was 1.24), **1.40×** at
+   1.31 Å (was 1.52) and **2.74×** at the edge (was 3.32). Out to 1.73 Å
+   PL is within 6% of XDS. Predicted-minus-observed rms against XDS XOBS:
+   0.28 px beyond 3.42 Å, 0.50 px at 1.99 Å, **0.79 px at 1.73 Å** (gate
+   0.8; was 1.29), 1.42 px at 1.55 Å (was 2.2). Quadrant dy at 1.73 Å is
+   still ±0.5 px. Matched ΣI(PL)/ΣI(XDS) is **1.36 at 1.55 Å falling to
+   0.80 at 1.22 Å** — not flat within 10%. Global refine now includes the
+   spindle axis (applied **3.49 / −0.90 mrad**); XDS's ROTATION_AXIS is
+   5.8 and 6.9 mrad off +X in its own frame.
+2. **The 4.5–3.42 Å ice-ring band is closed.** PL/XDS observation ratio is
+   **0.93 / 0.92** in 4.5–3.90 and 3.90–3.42 Å (was 0.43–0.50). The 3.42 Å
+   XDS-shell count is 87,179 vs XDS 94,070 (was 60,847). R-meas of that
+   shell is **5.4%** (gate 6%; XDS 5.3%). Cause: DEFPIX substituted the
+   median of a bright ice ring as `expected` for every inner ring, then
+   seeded halo from that shade. Expected-ring substitution now walks
+   outward only while rings are contiguous with the beam.
+
+3. **Profile-fit σ.** `var_k_peak` uses `max(k_fit, 0)` so a negative
+   fluctuation cannot drive the variance to the 1e-6 floor. On signed ΣI,
+   `Rm(I)` beats `Rm(IPR)` in every shell through 1.73 Å (5.4 vs 11.8 at
+   3.42 Å); they meet around 1.55 Å. `tinyσ%` is under 1% through 1.41 Å
+   and 5.6–20% at 1.31–1.15 Å. IPR χ² is 7.0 at 3.42 Å and 1.45 at 1.73 Å
+   — not 0.8–1.5 per shell. Stored intensity stays summation.
+
+   PL's own `CHI2_BY_SHELL` on the previous tree reported **χ² = 151.6** in the 9.99 Å shell
    against R-meas 3.8%, which looks like a gross σ failure. **It is not** — it
    is one reflection. Reproducing the figure exactly (151.62 over 2,898
    observations) and decomposing it:
@@ -182,52 +217,80 @@ Two distinct deficits, not one:
    - Drop the doublets and the same shell gives **χ² = 1.03** over 2,860
      observations. The delivered σ in that shell are well calibrated.
 
-   The real defect is that `reject_symmetry_outliers` has
-   `min_group_size = 3`, so **multiplicity-2 groups are never screened at
-   all** — a 760σ disagreement passes straight through. A pair cannot support
-   leave-one-out rejection, but it can support a symmetric test
-   (`|I₁−I₂| / √(σ₁²+σ₂²)`), which is what should be added.
+   The defect was that `reject_symmetry_outliers` had `min_group_size = 3`,
+   so **multiplicity-2 groups were never screened at all** — a 760σ
+   disagreement passed straight through. A pair cannot support leave-one-out
+   (dropping one member leaves a singleton no later pass can check), but it
+   can support the symmetric test `|I₁−I₂| / √(σ₁²+σ₂²)`, flagging both
+   members since nothing in the group says which one is wrong. **Fixed as
+   D12** (`screen_pairs`, default on).
 
-   This does **not** distort the error model: refitting with
-   `min_group_size` 2 vs 3 moves `a` by 0.0006 and mean χ² by 0.005. Nor does
-   it inflate `b` — refitting the committed model on `correct.mtz` returns
-   `a = 1.000, b = 0, χ² = 1.02`, confirming the applied σ are self-consistent.
+   **The measured effect is larger than expected, and in a place I had
+   ruled out.** Of 12,949 multiplicity-2 groups dataset-wide the test fires on
+   just **29** (58 observations, 0.004% of the data). R-meas does not move.
+   But:
 
-**Error model.** PL fits `a = 0.914, b = 1.778e-3`; XDS uses
-`a = 4.0, b = 1.0e-4`. `a` is not commensurable between them (different
-`var_counting`), but the asymptotic relative error at high intensity, √(a·b),
-is: **4.0% for PL against 2.0% for XDS**.
+   - `CHI2_BY_SHELL` becomes readable for the first time. The 9.99 Å shell
+     goes **151.6 → 1.64**, and the whole column is now 0.80–1.69 with a total
+     of 1.10. Before the fix one reflection made the diagnostic useless.
+   - The fitted **`b` collapses to zero**: `a = 0.914, b = 1.778e-3` becomes
+     `a = 1.062, b = 0`. Those 58 observations were generating PL's entire
+     intensity-proportional σ term. Batch scaling is byte-identical between
+     the two runs and D11 does not touch `fit_error_model`, so the 58
+     flagged observations (1,364,970 → 1,364,912 in the fit) are the only
+     changed input — the attribution is direct.
 
-Both models are describing their own data correctly — PL's 9.99 Å R-meas is
-3.8%, which matches its own 4.0% asymptote almost exactly. The conclusion is
-therefore about the data, not the fit: **ProcessingLab's strongest reflections
-reproduce each other to ~4%, XDS's to ~2%.** There is a factor-of-two excess
-in strong-data reproducibility that no σ model can remove, and it sits at low
-resolution, alongside the 35% observation deficit in the same region.
+   > **Correction.** An earlier version of this section said the doublets did
+   > **not** inflate `b`, on the evidence that refitting the model on
+   > `correct.mtz` returns `b = 0`. That test was circular: `correct.mtz`
+   > holds σ that already have `b` folded in, so it could not have detected
+   > the effect. The run above is the valid test, and it says the opposite.
 
-**Geometry.** Agreement is good everywhere except the beam centre:
+**Error model.** With the doublets screened, PL fits **`a = 1.062, b = 0`**,
+mean χ² **0.92**. XDS uses `a = 4.0, b = 1.0e-4`; `a` is not commensurable
+between them (different `var_counting` definitions).
+
+This closes a loop that ran through three wrong answers:
+
+| Fit | `a` | `b` | why it was wrong |
+| --- | --- | --- | --- |
+| close-1.5Å (Grok) | 1.164 | 0 | omitted the LOO mean's variance, so `a` absorbed a multiplicity factor |
+| after the LOO fix | 0.914 | 1.778e-3 | `b` was driven by 29 unscreened doublets |
+| after LOO + D12 | **1.062** | **0** | — |
+
+The LOO fix is vindicated quantitatively: at the dataset's mean multiplicity
+of ~10 it should divide `a` by about `n/(n−1)` ≈ 1.11, and 1.164 / 1.11 =
+1.05 against the 1.062 measured. And Grok's `b = 0` turns out to have been
+the right answer, reached with an estimator that could not have justified it.
+**PL's σ need no intensity-proportional term at all** once 58 pathological
+observations are removed — which also retires the "PL's strongest reflections
+are twice as noisy as XDS's" reading of the previous fit.
+
+**Geometry.** Direct beam agrees with XDS to about 0.1 px once `ORGX/ORGY`
+is read as the detector-normal foot (XDS GXPARM 2193.7, 2281.4 plus the
+refined incident-beam direction lands at ~2215.9, 2306.8; PL 2214.95,
+2305.66). The "21 × 24 px beam discrepancy" was a parameterisation
+difference, not a degeneracy, and is retired. Cell, distance and
+low-radius spot RMS still agree:
 
 | Parameter | ProcessingLab | XDS | difference |
 | --- | --- | --- | --- |
-| Cell *a* (Å) | 57.938 | 57.929 | +0.009 (+0.016%) |
-| Cell *c* (Å) | 150.268 | 150.239 | +0.029 (+0.019%) |
-| Distance (mm) | 199.94 | 199.896 | +0.04 |
-| Beam X (px) | 2214.9 | 2193.7 | **+21.2 (+1.59 mm)** |
-| Beam Y (px) | 2305.8 | 2281.4 | **+24.4 (+1.83 mm)** |
-| Detector tilt | 9.42 mrad (0.54°) | 0 (identity rotation) | +0.54° |
-| Detector twist | −8.44 mrad (−0.48°) | 0 | −0.48° |
-| Mosaicity (°) | 0.066–0.069 | 0.0527 global | +25% |
-| Spot RMS (px) | 0.41–0.51 | 0.52 | PL slightly better |
+| Cell *a* (Å) | 57.949 | 57.929 | +0.020 (+0.035%) |
+| Cell *c* (Å) | 150.313 | 150.239 | +0.074 (+0.049%) |
+| Distance (mm) | 199.96 | 199.896 | +0.06 |
+| Beam X (px, direct) | 2214.95 | ~2215.9 | −1.0 (indexing origin) |
+| Beam Y (px, direct) | 2305.65 | ~2306.8 | −1.1 (indexing origin) |
+| Detector tilt | 9.36 mrad (0.54°) | 0 (identity rotation) | +0.54° |
+| Detector twist | −8.55 mrad (−0.49°) | 0 | −0.49° |
+| Spindle axis (mrad, n≈(1, ay, az)) | 3.49 / −0.90 | 5.8 / −6.9 (XDS frame) | different frames |
+| Mosaicity (°) | 0.060 (freeze φ≈109°) | 0.0527 global | +14% |
+| Spot RMS (px), strong / inner | 0.35–0.54 | 0.52 | comparable |
 
-The ~21 × 24 px beam discrepancy is **not** closed, and the earlier note that
-it was is wrong in a specific way: PL's beam does match `XDS.INP`'s *input*
-`ORGX/ORGY` (2214.82, 2306.10) — but that is the value PL was handed. XDS
-*refines away from it* by 32 px radially; PL does not move. Both then reach
-the same ~0.45–0.52 px spot RMS, so this is a genuine parameter degeneracy:
-**XDS buys the fit with a shifted beam and zero detector rotation, PL buys it
-with the header beam and a 0.5° tilt/twist.** Positional residual cannot
-distinguish them; something that breaks the correlation (two distances, or φ
-centroids weighted against radial position) is needed to say which is right.
+High-radius predictions against XDS XOBS: 0.28 px beyond 3.42 Å, 0.50 px
+at 1.99 Å, **0.79 px at 1.73 Å**, 1.42 px at 1.55 Å (XDS's own XCAL−XOBS
+0.34–0.81 px). Global refine now draws equal counts per radius band and
+refines the spindle-axis direction; block refine still holds tilt, twist
+and the axis.
 
 ### 2.2 Trends over image number
 
@@ -267,7 +330,7 @@ misset, beam and distance only, as XDS INTEGRATE does
 cumulative `DATA_RANGE` tables are post-scaling and flat at **14.1–14.9%**
 from 1–268 through 1–2400. PL only emits *unscaled* cumulative tables during
 PROCESS, and those grow **20.5% → 28.6%**; the batch scale then brings the
-full sweep to 18.7%. So the comparison establishes one thing only: PL's
+full sweep to 19.3%. So the comparison establishes one thing only: PL's
 integration-stage disagreement grows ~8 points over the sweep and the scale
 model removes ~10 points of it at full sweep. To compare the curves properly
 PL needs to emit a scaled cumulative table.
@@ -482,8 +545,9 @@ Diagnosis: gain floor ≥1 restores honest σ; aperture 1/f capped at 2×;
 frozen once block xy RMS ≤0.55 for 3 blocks (here from φ≈15°). Error model
 **a=1.164, b=0**, Chi² total **1.22** — **superseded**: that fit omitted the
 leave-one-out mean's variance, so `a` was absorbing a multiplicity factor.
-Corrected, the same fit on the Stage-1-scaled list gives **a = 0.85,
-b = 1.78e-3** (see §3.6).
+Corrected for that, and with multiplicity-2 groups screened (D12), the fit
+on the full sweep gives **a = 1.062, b = 0**, mean χ² 0.92 — so `b = 0` was
+right after all, though not for the reason originally given (see §3.6).
 
 Early PROCESS shell-1 R-meas with few mates is noisy (~13%); post-CORRECT
 shell-1 **3.8%** is healthy. **That does not retire the 8.7% floor**, though:
@@ -828,12 +892,15 @@ Shipped on thaumatin; honest-σ follow-up in `session_20261204_close15a`:
 2. **Two-parameter model** after SCALE+OUTLIER. The close-1.5Å fit reported
    **a = 1.164, b = 0**, mean Chi² **1.22**, but omitted the variance of the
    leave-one-out mean, so `a` absorbed the ~`n/(n−1)` multiplicity factor and
-   `b` was left with nothing to explain. Corrected: **a = 0.85,
-   b = 1.78e-3** — σ is if anything slightly *conservative* after scaling and
-   rejection, and an intensity-proportional term does exist. Note `b` pins at
-   `b_max = 1e-2` on the un-rejected list, which the fit should report rather
-   than return; and `a` is still estimated as a ratio of means against an
-   unbinned objective, which is not the standard method (`critique` §D5).
+   `b` was left with nothing to explain. The LOO fix alone gave
+   **a = 0.914, b = 1.778e-3**, but that `b` was an artefact of 29
+   unscreened multiplicity-2 groups; with D12 in place the fit settles at
+   **a = 1.062, b = 0**, mean χ² **0.92**. So σ is slightly *conservative*
+   after scaling and rejection and needs **no** intensity-proportional term
+   on this dataset. χ² by shell is now 0.80–1.69 (total 1.10) and readable;
+   it was dominated by a single reflection before D12. Still open: `a` is
+   estimated as a ratio of means against an unbinned objective, which is not
+   the standard method (`critique` §D5).
 3. **Chi²-by-shell** logged; mid shells ~1.0–1.3; shell-1 still hot.
 4. **Polarization** 0.98 in PROCESS (unchanged).
 5. **ORGX:** unit test proves PL `beam/pixel` ≡ XDS.INP ORGX when BEAM
@@ -846,20 +913,35 @@ preds 11.1 M.
 **Residual tranche (measured, no further R-meas move):** φ ≳ 90° before
 upward MOSAIC freeze + always-allow downward; `INTENSITY PROFILE|SUMMATION`
 A/B (keep summation); obs-by-shell shows no mid-res deficit; post-sweep
-cell refine with conditional reintegrate (skipped here). Headline stays
-**18.5%**; MOSAIC **0.068°** still above XDS band.
+cell refine with conditional reintegrate (skipped here). Headline **18.5%**
+on Σ|I|; MOSAIC **0.068°** still above XDS band.
+
+**Weak-data / dose tranche** (`session_20261204_weakdose_final`): scaled
+cumulative diagnostic; freeze policy retained after the only clean A/B
+(post-φ=180 rise) was headline-neutral (see §1). That run's headline was
+**19.3%** on signed ΣI.
+
+**Ring-mask / edge-geometry tranche** (`session_20261204_ringmask`):
+DEFPIX inner-shadow (ice-ring obs ratio 0.43–0.50 → **0.92–0.93**; 3.42 Å
+R-meas **5.4%**); radius-stratified Global + spindle axis (1.73 Å
+pred−obs rms 1.29 → **0.79 px**); `max(k_fit, 0)` in profile variance
+(`tinyσ%` < 1% through 1.41 Å; IPR χ² still 7 at 3.42 Å, so stored
+intensity stays summation). Headline **19.3% → 17.5%**. `ctest` **88/89**
+(`insulin_isi` known failure, 0.3 gate, ~5× scale deficit).
 
 ### Phase 5 — infrastructure (ongoing, start now)
 
-1. **The suite builds and runs 89 cases in 68 s; 87 pass** (verified
-   2026-12-04 on a clean build — `run_modes` and `insulin_isi` fail, see §1).
-   This supersedes the earlier finding that it would not build at
-   all: that was three separate environment faults, not a code problem. The
-   Xcode licence had not been accepted; then once it was, 7 Fortran-linked
-   targets failed to *build* because Homebrew GCC 15.1.0 passed
-   `-mmacosx-version-min=18.0`, which Apple clang 21 rejects on macOS 27.2.1.
-   The GCC 15.1.0 → 16.2.0 upgrade removed that flag mismatch and all 85 tests
-   now run clean, including every `predict_*` and `fortran_*` target.
+1. **The suite builds.** `ctest` on this tree is **88/89**. `insulin_isi`
+   is a known failure (0.3 gate, ~5× intensity-scale deficit vs the F77
+   oracle; see §1). `run_modes` emits the stored mosaicity rather than a
+   literal `MOSAIC 0.05`. That 87 of 89 once passed supersedes the earlier
+   finding that the suite would not build at all: that was three separate
+   environment faults, not a code problem. The Xcode licence had not been
+   accepted; then once it was, 7
+   Fortran-linked targets failed to *build* because Homebrew GCC 15.1.0
+   passed `-mmacosx-version-min=18.0`, which Apple clang 21 rejects on
+   macOS 27.2.1. The GCC 15.1.0 → 16.2.0 upgrade removed that flag
+   mismatch.
 
    **The Phase 5 recommendation stands undiminished.** For a period covering
    both bugs in §3.3 and §3.5, 85 registered tests were green on paper and not
@@ -896,14 +978,20 @@ cell refine with conditional reintegrate (skipped here). Headline stays
 | ~~No outlier rejection~~ **shipped (CORRECT `OUTLIER`, default ON)** | 4 ✓ | **measured on Stage-1-scaled list, post-LOO-fix: R-meas 23.74% → 21.61%** (≈**2.1 pts**); shell-1 17.91% → 3.75%; nrej **0.685%**; CC½ 99.21 → 99.57. Pre-fix figures (21.47%, nrej 0.903%) over-rejected 3,013 observations on a mis-calibrated threshold |
 | Peak box sized from the wrong σ; 1D aperture correction | 3 | up to 24% position-dependent flux loss |
 | ~~Reflecting range too wide; SIGMAB = 0~~ **Phase 3 ✓** | 3 ✓ | SIGMAB **0.024°**; MOSAIC **0.068°** (freeze φ≈101°); NEWALD **~4.66k**; R-meas → **18.5%** |
-| ~~σ from counting statistics only~~ **Phase 4 ✓** | 4 ✓ | Gain ≥1; corrected fit **`a=0.85, b=1.78e-3`** (the reported `a=1.164, b=0` was a leave-one-out artefact); nrej **0.685%**; 1.49 Å Δ **+3.4** but see the shell-binning caveat in §3.5 |
+| ~~σ from counting statistics only~~ **Phase 4 ✓** | 4 ✓ | Gain ≥1; final fit **`a=1.062, b=0`**, mean χ² **0.92**, χ²-by-shell 0.80–1.69. The route there: `a=1.164, b=0` (LOO-variance artefact in `a`) → `a=0.914, b=1.778e-3` (`b` driven by 29 unscreened doublets) → corrected. No intensity-proportional σ term is needed on this data |
 | Mid-res intensity / profile vs sum | residual | Obs gap not mid-res; profile A/B worse I/σ; aperture not on 0.5 floor; R-meas unchanged |
 | ~~Post-sweep cell + reintegrate~~ **wired** | residual ✓ | Runs after PROCESS; skipped on thaumatin (\|Δcell\|=0.014 Å) |
+| Dose-MOSAIC / SIGMA_XY→box / radial beam | weakdose | Only clean A/B (post-φ=180 rise) was headline-neutral. v1–v3 23–28% regressions were confounded. Freeze-only kept; SIGMA_XY apply and radial residual removed |
+| ~~DEFPIX ice-ring over-mask~~ **fixed** | ringmask ✓ | Expected-ring `outer` only while contiguous with the beam. Mask at r 620–760 px 50–91% → **0%**. 4.5–3.42 Å PL/XDS obs **0.92–0.93**. 3.42 Å R-meas **5.4%** |
+| High-radius prediction | ringmask ✓ | Radius-stratified Global + spindle axis 3.49/−0.90 mrad. Pred−obs vs XDS XOBS at 1.73 Å **0.79 px** (was 1.29). Matched I still falls 1.36 → 0.80 from 1.55 to 1.22 Å |
+| Profile-fit σ floor | ringmask | `max(k_fit, 0)` in `var_k_peak`. `tinyσ%` < 1% through 1.41 Å; still 5.6–20% at 1.31–1.15 Å. IPR χ² 7 at 3.42 Å. Stored intensity stays summation |
 | Unscaled vs scaled comparison | 0 | 57.7% vs 19.4% is a reporting artefact |
 
-Phase 1–4 + close-1.5Å + residual are measured. Headline **18.5%** (XDS
-14.6%); leftover ~3.9 pts still at ≈1.5 Å (profile/flux model, not
-prediction count or cell). Phase 5 CI remains non-blocking.
+Phase 1–4 + close-1.5Å + residual + weak-dose diagnostics + ring-mask /
+edge-geometry are measured. Headline **17.5%** against XDS **14.6%** on
+signed ΣI (D11); leftover **2.9 pts** in weak shells. Dose-tracking MOSAIC
+and live SIGMA_XY→box remain open but need a formulation that does not
+inflate NEWALD or half-boxes. Phase 5 CI remains non-blocking.
 
 ---
 
@@ -939,15 +1027,16 @@ prediction count or cell). Phase 5 CI remains non-blocking.
   `bin/ProcessingLab` has been rebuilt from `processing-lab/build` and links
   `libhdf5.320.dylib`; the in-repo and scratch trees produce a byte-identical
   binary.
-- **87 of 89 tests pass** (`ctest -j8`, 68 s, on a build verified by `make`'s
-  own exit status rather than a pipe's). `run_modes` and `insulin_isi` fail;
-  both are defects of the Phase 3/4 tranche, analysed in
-  `doc/critique_phase3_phase4.md` §2. This replaces the earlier note that 7
-  Fortran-linked tests could not build: the GCC 15.1.0 → 16.2.0 upgrade that broke the HDF5 ABI also
-  fixed the `-mmacosx-version-min=18.0` flag mismatch that was blocking them.
-  `positional_refinement` — the test covering the Phase 1 change — passes, as
-  do `hdf5_reader`, `cbf_image_reader`, `smv_image_reader`, `image_io` and
-  `integrationlab`.
+- **Test count is `ctest` 88/89 on this tree.** `insulin_isi` is expected
+  to fail (0.3 gate; ~5× scale deficit vs F77). `run_modes` asserts the
+  previous run's stored mosaicity, not a literal `MOSAIC 0.05`.
+  `positional_refinement` recovers a synthetic 6/−7 mrad spindle axis and
+  still covers the Phase 1 residual gate. This replaces the earlier note
+  that 7 Fortran-linked tests could not build: the GCC 15.1.0 → 16.2.0
+  upgrade that broke the HDF5 ABI also fixed the
+  `-mmacosx-version-min=18.0` flag mismatch that was blocking them.
+  `hdf5_reader`, `cbf_image_reader`, `smv_image_reader`, `image_io` and
+  `integrationlab` pass.
 - **§3.8 (partiality double-counting) is ruled out**, by brace-structure
   analysis, call-site inspection and an end-to-end `PARTIALSCALE ON`/`OFF` A/B
   that produced byte-identical MTZs. The 8.7% low-resolution floor it was

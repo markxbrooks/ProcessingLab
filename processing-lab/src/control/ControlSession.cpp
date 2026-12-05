@@ -26,6 +26,7 @@
 #include "mosflm/util/OpenMP.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <cctype>
 #include <cmath>
@@ -952,6 +953,16 @@ void ControlSession::apply_keyword(
         state_.twist_mrad = require_double(args[0], "TWIST");
         return;
     }
+    if (key == "AXIS") {
+        if (args.size() < 2) {
+            throw std::invalid_argument(
+                "CONTROL AXIS needs ay az (n = normalize(1, ay, az))"
+            );
+        }
+        state_.spindle_ay = require_double(args[0], "AXIS");
+        state_.spindle_az = require_double(args[1], "AXIS");
+        return;
+    }
     if (key == "ROTMAT2") {
         if (args.empty()) {
             state_.use_rotmat2 = true;
@@ -977,14 +988,14 @@ void ControlSession::apply_keyword(
         return;
     }
     if (key == "REFINE") {
-        // REFINE ALL | NONE | any of ORIENTATION CELL DISTANCE BEAM TILT:
+        // REFINE ALL | NONE | any of ORIENTATION CELL DISTANCE BEAM TILT AXIS:
         // the parameters positional refinement may change during PROCESS.
         // SWEEPLIVE additionally restores sweep-wide updates to the live
         // geometry during streaming; ALL does not imply it, because it says
         // which parameters may move, not when an update may be applied.
         if (args.empty()) {
             throw std::invalid_argument(
-                "CONTROL REFINE needs ALL, NONE or ORIENTATION/CELL/DISTANCE/BEAM/TILT"
+                "CONTROL REFINE needs ALL, NONE or ORIENTATION/CELL/DISTANCE/BEAM/TILT/AXIS"
             );
         }
         bool all = false;
@@ -993,6 +1004,7 @@ void ControlSession::apply_keyword(
         bool distance = false;
         bool beam = false;
         bool tilt = false;
+        bool axis = false;
         bool sweeplive = false;
         for (const auto& a : args) {
             const std::string w = upper(a);
@@ -1010,6 +1022,8 @@ void ControlSession::apply_keyword(
                 beam = true;
             } else if (w == "TILT" || w == "TWIST" || w == "TILT/TWIST") {
                 tilt = true;
+            } else if (w == "AXIS" || w == "SPINDLE") {
+                axis = true;
             } else if (w == "SWEEPLIVE") {
                 sweeplive = true;
             } else {
@@ -1021,6 +1035,7 @@ void ControlSession::apply_keyword(
         state_.refine_distance = all || distance;
         state_.refine_beam = all || beam;
         state_.refine_tilt_twist = all || tilt;
+        state_.refine_spindle_axis = all || axis;
         state_.refine_sweep_live = sweeplive;
         return;
     }
@@ -1338,7 +1353,7 @@ void collect_positional_observations(
         const auto& pr = one.predictions[i];
         if (!o.ok || o.overlapped || !std::isfinite(o.xobs_px) ||
             !std::isfinite(o.yobs_px) || !(o.summation_sigma > 0.0) ||
-            o.summation_intensity < 5.0 * o.summation_sigma) {
+            o.summation_intensity < 3.0 * o.summation_sigma) {
             continue;
         }
         const double mid = 0.5 * (pr.phi_begin_deg + pr.phi_end_deg);
@@ -1402,6 +1417,140 @@ std::vector<refinement::PositionalObservation> spot_list_observations(
     return out;
 }
 
+/// Keep equal counts per radius band so a strongest-N list (FINDSPOTS,
+/// inner-biased) still constrains tilt/twist at the detector edge.
+std::vector<refinement::PositionalObservation> stratify_by_radius(
+    const std::vector<refinement::PositionalObservation>& obs,
+    double beam_col,
+    double beam_row,
+    std::size_t per_band = 400,
+    int n_bands = 4
+) {
+    if (obs.size() <= per_band || n_bands < 2) {
+        return obs;
+    }
+    double rmax = 0.0;
+    std::vector<double> rad(obs.size());
+    for (std::size_t i = 0; i < obs.size(); ++i) {
+        rad[i] = std::hypot(
+            obs[i].xdet_obs_px - beam_col, obs[i].ydet_obs_px - beam_row
+        );
+        rmax = std::max(rmax, rad[i]);
+    }
+    if (!(rmax > 1.0)) {
+        return obs;
+    }
+    std::vector<std::vector<std::size_t>> band(static_cast<std::size_t>(n_bands));
+    for (std::size_t i = 0; i < obs.size(); ++i) {
+        const int b = std::min(
+            n_bands - 1, static_cast<int>(n_bands * rad[i] / rmax)
+        );
+        band[static_cast<std::size_t>(b)].push_back(i);
+    }
+    std::vector<refinement::PositionalObservation> out;
+    out.reserve(per_band * static_cast<std::size_t>(n_bands));
+    std::cout << "    radius-stratified centroids:";
+    for (int b = 0; b < n_bands; ++b) {
+        const auto& idx = band[static_cast<std::size_t>(b)];
+        const std::size_t take = std::min(per_band, idx.size());
+        std::cout << ' ' << take << "/" << idx.size();
+        if (take == 0) {
+            continue;
+        }
+        const std::size_t stride = idx.size() / take;
+        for (std::size_t k = 0; k < take; ++k) {
+            out.push_back(obs[idx[k * stride]]);
+        }
+    }
+    std::cout << " (per band, of " << obs.size() << ")\n";
+    return out;
+}
+
+void log_residual_by_radius(
+    const std::vector<refinement::PositionalObservation>& obs,
+    const OrientationMatrix& om,
+    double wavelength_A,
+    DetectorGeometry det,
+    double beam_x_mm,
+    double beam_y_mm,
+    double spindle_ay,
+    double spindle_az
+) {
+    det.use_rotmat2 = true;
+    const Eigen::Vector3d axis = spindle_axis_unit(spindle_ay, spindle_az);
+    const double px = det.pixel_size_x_mm > 0.0 ? det.pixel_size_x_mm : 0.075;
+    const double py = det.pixel_size_y_mm > 0.0 ? det.pixel_size_y_mm : px;
+    const double bc = beam_x_mm / px;
+    const double br = beam_y_mm / py;
+    constexpr int kBands = 4;
+    constexpr int kQuad = 4;
+    constexpr double kEdge[kBands + 1] = {0.0, 700.0, 1400.0, 1900.0, 1.0e9};
+    double sx[kBands][kQuad]{};
+    double sy[kBands][kQuad]{};
+    double s2[kBands][kQuad]{};
+    int n[kBands][kQuad]{};
+    for (const auto& o : obs) {
+        const bool has_phi = std::isfinite(o.phi_obs_deg);
+        const double phi = refinement::nearest_ewald_phi_deg(
+            om.miller_to_lab(o.h, o.k, o.l), wavelength_A,
+            has_phi ? o.phi_obs_deg : o.phi_deg, axis
+        );
+        double x = 0.0;
+        double y = 0.0;
+        if (!std::isfinite(phi) ||
+            !refinement::predict_xdet_ydet_px(
+                om, o.h, o.k, o.l, phi, wavelength_A, det, beam_x_mm, beam_y_mm,
+                x, y, axis
+            )) {
+            continue;
+        }
+        const double dx = x - o.xdet_obs_px;
+        const double dy = y - o.ydet_obs_px;
+        const double rad = std::hypot(o.xdet_obs_px - bc, o.ydet_obs_px - br);
+        int band = kBands - 1;
+        for (int b = 0; b < kBands; ++b) {
+            if (rad < kEdge[b + 1]) {
+                band = b;
+                break;
+            }
+        }
+        const int q = (o.xdet_obs_px < bc ? 0 : 1) + (o.ydet_obs_px < br ? 0 : 2);
+        sx[band][q] += dx;
+        sy[band][q] += dy;
+        s2[band][q] += dx * dx + dy * dy;
+        ++n[band][q];
+    }
+    std::cout << "    residual by radius / quadrant (pred−obs px;"
+                 " q= x-y-  x+y-  x-y+  x+y+):\n";
+    for (int b = 0; b < kBands; ++b) {
+        int nt = 0;
+        double stx = 0.0;
+        double sty = 0.0;
+        double st2 = 0.0;
+        std::cout << "      r " << std::fixed << std::setprecision(0) << kEdge[b]
+                  << "–" << (kEdge[b + 1] > 1.0e8 ? 9999.0 : kEdge[b + 1]) << "  ";
+        for (int q = 0; q < kQuad; ++q) {
+            const int nq = n[b][q];
+            nt += nq;
+            stx += sx[b][q];
+            sty += sy[b][q];
+            st2 += s2[b][q];
+            if (nq < 5) {
+                std::cout << "  —";
+                continue;
+            }
+            std::cout << std::setprecision(2) << " (" << sx[b][q] / nq << ","
+                      << sy[b][q] / nq << ")";
+        }
+        if (nt >= 5) {
+            std::cout << "  n=" << nt << " rms=" << std::setprecision(2)
+                      << std::sqrt(st2 / nt) << " mean " << stx / nt << ","
+                      << sty / nt;
+        }
+        std::cout << '\n';
+    }
+}
+
 /// Which parameters a positional refinement may move.
 enum class RefineScope {
     /// Everything REFINE allows: the pre-refinement, which sets the cell
@@ -1451,8 +1600,13 @@ bool refine_geometry_positional(
     settings.refine_cell = state.refine_cell && wide;
     settings.refine_distance =
         state.refine_distance && (scope == RefineScope::Global || scope == RefineScope::Block);
+    // Sweep keeps beam fixed (block refine already tracks it).
     settings.refine_beam = state.refine_beam && scope != RefineScope::Sweep;
     settings.refine_tilt_twist = state.refine_tilt_twist && wide;
+    settings.spindle_ay = state.spindle_ay;
+    settings.spindle_az = state.spindle_az;
+    settings.refine_spindle_axis = state.refine_spindle_axis &&
+                                   scope == RefineScope::Global;
     // Global runs before any frame is integrated and there is no better
     // geometry to keep, so it is judged on improvement alone (it starts from
     // the indexing solution and legitimately comes down from several px).
@@ -1491,11 +1645,23 @@ bool refine_geometry_positional(
               << " DISTANCE " << det.distance_mm << "→" << res.distance_mm
               << " BEAM " << res.beam_x_mm << " " << res.beam_y_mm
               << " TILT/TWIST " << std::setprecision(2) << res.tilt_mrad << "/"
-              << res.twist_mrad << std::setprecision(3) << " CELL "
+              << res.twist_mrad << " AXIS " << 1000.0 * res.spindle_ay << "/"
+              << 1000.0 * res.spindle_az << " mrad" << std::setprecision(3) << " CELL "
               << std::setprecision(3) << res.cell.a << " " << res.cell.b << " "
               << res.cell.c << " " << std::setprecision(2) << res.cell.alpha_deg
               << " " << res.cell.beta_deg << " " << res.cell.gamma_deg
               << (res.improved ? " (applied)" : " (no improvement)") << '\n';
+    {
+        DetectorGeometry det_r = det;
+        det_r.distance_mm = res.distance_mm;
+        det_r.tilt_mrad = res.tilt_mrad;
+        det_r.twist_mrad = res.twist_mrad;
+        det_r.use_rotmat2 = true;
+        log_residual_by_radius(
+            obs, res.orientation, lam, det_r, res.beam_x_mm, res.beam_y_mm,
+            res.spindle_ay, res.spindle_az
+        );
+    }
     if (!res.improved) {
         return false;
     }
@@ -1518,6 +1684,8 @@ bool refine_geometry_positional(
     state.has_beam = true;
     state.tilt_mrad = res.tilt_mrad;
     state.twist_mrad = res.twist_mrad;
+    state.spindle_ay = res.spindle_ay;
+    state.spindle_az = res.spindle_az;
     state.use_rotmat2 = true;
     return true;
 }
@@ -1532,7 +1700,7 @@ void collect_summed_observations(
 ) {
     for (const auto& r : summed) {
         if (r.mpart != 0 || r.flag != 0 || !(r.sigma > 0.0f) ||
-            r.intensity < 5.0f * r.sigma || !std::isfinite(r.xdet_obs) ||
+            r.intensity < 3.0f * r.sigma || !std::isfinite(r.xdet_obs) ||
             !std::isfinite(r.ydet_obs) || !std::isfinite(r.phi_obs)) {
             continue;
         }
@@ -1575,9 +1743,10 @@ bool estimate_rocking_width(
     );
     state.mosaic_fit_ema_set = true;
     const double target = state.mosaic_fit_ema_deg;
-    // Upward freeze only after φ ≳ 90° (close-1.5Å froze at ~15° and locked
-    // SIGMAR ~0.067° above the XDS 0.045–0.057° band). Downward steps always
-    // remain allowed so MOSAIC can still walk toward a lower EMA.
+    // Upward freeze after φ ≳ 90° with good xy (residual tranche). A
+    // post-φ=180 rise 0.068→0.075° was A/B'd on thaumatin and was
+    // headline-neutral (19.3% both; NEWALD slightly higher). Keep the freeze.
+    // Downward steps always remain allowed.
     const bool freeze_up =
         state.has_mosaic && state.process_phi_covered_deg >= 90.0 &&
         ((state.process_phi_covered_deg >= 180.0) ||
@@ -1587,8 +1756,6 @@ bool estimate_rocking_width(
         state.mosaic_deg, target, !state.has_mosaic
     );
     if (freeze_up && mosaic > state.mosaic_deg + 1e-6) {
-        // Keep EMA updated; apply only if the step is downward (handled below
-        // by re-stepping toward a lower target).
         if (target < state.mosaic_deg - 1e-6) {
             mosaic = diffraction::mosaic_step_toward_fit(
                 state.mosaic_deg, target, false
@@ -1827,6 +1994,8 @@ void print_process_integrate_header(
     std::cout << " YSCALE= " << std::setw(8) << state.yscale
               << "  TILT= " << std::setw(8) << state.tilt_mrad
               << "  TWIST= " << std::setw(8) << state.twist_mrad
+              << "  AXIS= " << std::setw(8) << 1000.0 * state.spindle_ay << " "
+              << std::setw(8) << 1000.0 * state.spindle_az << " mrad"
               << "  WIDEN_EWALD= " << (state.widen_ewald_with_mosaic ? "ON" : "OFF")
               << "\n";
     // Detector omega from the image (NeXus axis vs fast/slow); CCOM is the
@@ -1914,6 +2083,8 @@ void print_process_batch_footer(
               << state.twist_mrad << "\n";
     std::cout << " TILT (mrad) " << std::setw(10)
               << state.tilt_mrad << "\n";
+    std::cout << " AXIS (mrad) " << std::setw(10) << 1000.0 * state.spindle_ay
+              << " " << std::setw(10) << 1000.0 * state.spindle_az << "\n";
     std::cout << std::flush;
 }
 
@@ -2439,6 +2610,52 @@ std::optional<DefpixSummary> ControlSession::run_defpix_stage(
     row("hot", s.hot);
     row("in the beam halo", s.halo);
     row("trusted", s.trusted);
+    {
+        const double px = det.pixel_size_x_mm > 0.0 ? det.pixel_size_x_mm : 0.075;
+        const double py = det.pixel_size_y_mm > 0.0 ? det.pixel_size_y_mm : px;
+        const double bc = px > 0.0 ? beam_x / px : 0.0;
+        const double br = py > 0.0 ? beam_y / py : 0.0;
+        constexpr int kBand = 20;
+        constexpr int kNband = 80;
+        std::array<int, kNband> tot{};
+        std::array<int, kNband> n_sh{};
+        std::array<int, kNband> n_ha{};
+        for (int r = 0; r < res.height; ++r) {
+            for (int c = 0; c < res.width; ++c) {
+                const double rad = std::hypot(
+                    static_cast<double>(c) - bc,
+                    (static_cast<double>(r) - br) * py / px
+                );
+                const int b = std::min(kNband - 1, static_cast<int>(rad / kBand));
+                ++tot[static_cast<std::size_t>(b)];
+                const auto st = static_cast<PixelStatus>(
+                    res.status[static_cast<std::size_t>(r) * static_cast<std::size_t>(res.width) +
+                               static_cast<std::size_t>(c)]
+                );
+                if (st == PixelStatus::Shaded) {
+                    ++n_sh[static_cast<std::size_t>(b)];
+                }
+                if (st == PixelStatus::Halo) {
+                    ++n_ha[static_cast<std::size_t>(b)];
+                }
+            }
+        }
+        std::cout << "  Mask by radius (20 px bands; Shaded% Halo% of pixels in band):\n";
+        for (int b = 0; b < kNband; ++b) {
+            const int t = tot[static_cast<std::size_t>(b)];
+            if (t == 0) {
+                continue;
+            }
+            const double sh = 100.0 * n_sh[static_cast<std::size_t>(b)] / t;
+            const double ha = 100.0 * n_ha[static_cast<std::size_t>(b)] / t;
+            if (sh + ha < 2.0 && b % 5 != 0) {
+                continue;
+            }
+            std::cout << std::fixed << std::setprecision(0) << "    r "
+                      << b * kBand << "–" << (b + 1) * kBand << " px  shaded "
+                      << std::setprecision(1) << sh << "%  halo " << ha << "%\n";
+        }
+    }
     int listed = 0;
     for (std::size_t i = 0; i < res.status.size() && listed < 10; ++i) {
         const auto st = static_cast<PixelStatus>(res.status[i]);
@@ -2586,6 +2803,8 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     }
     prediction.widen_ewald_with_mosaic = state_.widen_ewald_with_mosaic;
     prediction.rocking_model = state_.rocking_model;
+    prediction.spindle_ay = state_.spindle_ay;
+    prediction.spindle_az = state_.spindle_az;
     prediction.mosaic_ewald_scale = state_.mosaic_ewald_scale;
     // Keep Ewald angular half-width well below the image osc so mid-frame
     // spots are classified ``full`` (FRACTIONCALC=1) instead of spanning the
@@ -2720,6 +2939,8 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     refinement::PostRefinementSettings postref;
     postref.refine_against_detector = true;
     postref.detector = det;
+    postref.spindle_ay = state_.spindle_ay;
+    postref.spindle_az = state_.spindle_az;
     postref.beam_x_mm =
         state_.has_beam ? state_.beam_x_mm : image.metadata.beam_x_mm;
     postref.beam_y_mm =
@@ -3070,8 +3291,9 @@ ControlGoResult ControlSession::go(
         }
 
         // Symmetry-mate outlier rejection after optional scaling so |z| is
-        // against a scaled group mean. FLAG bit 128; I/σ unchanged. Quality
-        // tables and Aimless both skip non-zero FLAG.
+        // against a scaled group mean. FLAG bit 4 (Aimless rejects it; see
+        // kIbadSymmetryOutlier); I/σ unchanged. Quality tables skip any
+        // non-zero FLAG.
         if (state_.reject_outliers) {
             diffraction::OutlierRejectionSettings ocfg;
             ocfg.z_cut = state_.outlier_z_cut;
@@ -3177,6 +3399,46 @@ ControlGoResult ControlSession::go(
                           << std::setprecision(2) << q.total.mean_isigma
                           << "\n CHI2_BY_SHELL_END\n";
             }
+        }
+
+        // Scaled cumulative R-meas vs image (post SCALE+OUTLIER), for
+        // comparison with XDS CORRECT's flat ~14–15% DATA_RANGE curve.
+        if (corrected_crystal.spacegroup != nullptr &&
+            !state_.last_integrated_reflections.empty()) {
+            const auto image_rmeas = diffraction::compute_image_rmeas(
+                corrected_crystal, state_.last_integrated_reflections,
+                state_.dmax_A, state_.dmin_A
+            );
+            double cum_num = 0.0;
+            double cum_den = 0.0;
+            int cum_acc = 0;
+            int cum_cmp = 0;
+            const auto old_flags = std::cout.flags();
+            const auto old_precision = std::cout.precision();
+            std::cout << "\nSCALED_CUMULATIVE_RMEAS columns=image,n_accepted,"
+                         "n_compared,rmeas_pct,cum_rmeas_pct\n";
+            std::cout << "# After BATCH SCALE + OUTLIER (+ error-model SIGI); "
+                         "same filters as RESOLUTION_BINS; denominator=ΣI.\n";
+            std::cout << std::fixed << std::setprecision(1);
+            for (const auto& row : image_rmeas) {
+                cum_num += row.numerator;
+                cum_den += row.denominator;
+                cum_acc += row.n_accepted;
+                cum_cmp += row.n_compared;
+                const double cum =
+                    cum_den > 0.0 ? 100.0 * cum_num / cum_den : -99.9;
+                std::cout << row.image << ',' << cum_acc << ',' << cum_cmp
+                          << ',' << row.rmeas_pct << ',' << cum << '\n';
+            }
+            std::cout << "SCALED_CUMULATIVE_RMEAS_END\n";
+            if (cum_den > 0.0) {
+                std::cout << " SCALED_CUMULATIVE: final R-meas "
+                          << std::setprecision(1) << (100.0 * cum_num / cum_den)
+                          << "% over " << cum_acc << " accepted obs ("
+                          << image_rmeas.size() << " images)\n";
+            }
+            std::cout.flags(old_flags);
+            std::cout.precision(old_precision);
         }
 
         out.correction_mtz = output_path(state_, state_.correct_mtz);
@@ -3490,10 +3752,16 @@ ControlGoResult ControlSession::go(
                     const auto req = make_process_request(image0, first);
                     const auto& d = req.detector;
                     const double osc = req.scan.phi_end_deg - req.scan.phi_start_deg;
-                    const auto obs = spot_list_observations(
+                    auto obs = spot_list_observations(
                         spots, state_, d.wavelength_A, d.distance_mm, req.integration.image_beam_x_mm,
                         req.integration.image_beam_y_mm, d.pixel_size_x_mm, d.pixel_size_y_mm, d.yscale,
                         std::max(osc, 0.05)
+                    );
+                    const double px = d.pixel_size_x_mm > 0.0 ? d.pixel_size_x_mm : 0.075;
+                    const double py = d.pixel_size_y_mm > 0.0 ? d.pixel_size_y_mm : px;
+                    obs = stratify_by_radius(
+                        obs, req.integration.image_beam_x_mm / px,
+                        req.integration.image_beam_y_mm / py
                     );
                     double phi_lo = std::numeric_limits<double>::infinity();
                     double phi_hi = -phi_lo;
@@ -3700,6 +3968,15 @@ ControlGoResult ControlSession::go(
                              : 0.0;
                 const auto summed = diffraction::sum_partial_slices(std::move(slices));
                 collect_summed_observations(summed, osc_log, obs);
+            }
+            if (any != nullptr) {
+                const auto& dpre = any->result.detector;
+                const double px = dpre.pixel_size_x_mm > 0.0 ? dpre.pixel_size_x_mm : 0.075;
+                const double py = dpre.pixel_size_y_mm > 0.0 ? dpre.pixel_size_y_mm : px;
+                obs = stratify_by_radius(
+                    obs, any->result.image_beam_x_mm / px,
+                    any->result.image_beam_y_mm / py
+                );
             }
             if (any == nullptr ||
                 !refine_geometry_positional(

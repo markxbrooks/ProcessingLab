@@ -1,5 +1,6 @@
 #include "mosflm/diffraction/ReflectionPredictor.hpp"
 
+#include "mosflm/geometry/LabFrame.hpp"
 #include "mosflm/geometry/ReciprocalLattice.hpp"
 #include "mosflm/geometry/UnitCell.hpp"
 
@@ -16,18 +17,6 @@
 
 namespace mosflm::diffraction {
 namespace {
-
-Eigen::Matrix3d rotation_x_deg(double phi_deg) {
-    const double r = phi_deg * (3.14159265358979323846 / 180.0);
-    const double c = std::cos(r);
-    const double s = std::sin(r);
-    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
-    R(1, 1) = c;
-    R(1, 2) = -s;
-    R(2, 1) = s;
-    R(2, 2) = c;
-    return R;
-}
 
 bool on_detector(
     const DetectorGeometry& det,
@@ -82,10 +71,11 @@ EvalPhi evaluate_phi(
     double margin_px,
     bool use_panel_beam,
     double panel_beam_x_mm,
-    double panel_beam_y_mm
+    double panel_beam_y_mm,
+    const Eigen::Vector3d& axis
 ) {
     EvalPhi out;
-    const Eigen::Vector3d q = rotation_x_deg(phi_deg) * q0;
+    const Eigen::Vector3d q = rotation_about_axis_deg(axis, phi_deg) * q0;
     const Eigen::Vector3d s1 = s0 + q;
     if (std::fabs(s1.norm() - inv_lambda) > ewald_tol) {
         return out;
@@ -121,7 +111,6 @@ PredictionResult predict_rocking(
     const Eigen::Vector3d& s0,
     double inv_lambda
 ) {
-    constexpr double kRad = 3.14159265358979323846 / 180.0;
     const auto& st = request.settings;
     const double f0 = request.scan.phi_start_deg;
     const double f1 = request.scan.phi_end_deg;
@@ -135,7 +124,7 @@ PredictionResult predict_rocking(
         0.5 * std::max({st.divh_deg, st.divv_deg, 0.0});
     const double lambda = 1.0 / inv_lambda;
     const Eigen::Matrix3d& UB = request.orientation.ub();
-    const Eigen::Vector3d axis(1.0, 0.0, 0.0);
+    const Eigen::Vector3d axis = spindle_axis_unit(st.spindle_ay, st.spindle_az);
     const double margin_px =
         st.apply_reek_detector_margin ? st.detector_margin_px : 0.0;
 
@@ -165,22 +154,13 @@ PredictionResult predict_rocking(
                 const Eigen::Vector3d q0 = UB * Eigen::Vector3d(h, k, l);
                 const double qn = q0.norm();
                 if (st.exclude_cusp && qn > 1e-12 &&
-                    std::fabs(q0.x()) / qn < st.cusp_fraction) {
+                    std::fabs(axis.dot(q0)) / qn < st.cusp_fraction) {
                     continue;
                 }
-                // q_y sinφ + q_z cosφ = −(λ/2)|q|²  (rotation about +X).
-                const double amp = std::hypot(q0.y(), q0.z());
-                const double rhs = -0.5 * lambda * qn * qn;
-                if (amp < 1e-15 || std::fabs(rhs) > amp) {
-                    continue;
-                }
-                const double alpha = std::atan2(q0.y(), q0.z());
-                const double delta = std::acos(std::clamp(rhs / amp, -1.0, 1.0));
-                for (double sol : {alpha + delta, alpha - delta}) {
+                for (double phic : ewald_phi_solutions_about_axis_deg(q0, lambda, axis)) {
                     // Unwrap φc to the period nearest this frame.
-                    double phic = sol / kRad;
                     phic += 360.0 * std::round((fmid - phic) / 360.0);
-                    const Eigen::Vector3d s1 = s0 + rotation_x_deg(phic) * q0;
+                    const Eigen::Vector3d s1 = s0 + rotation_about_axis_deg(axis, phic) * q0;
                     // XDS ζ = |m2·e1| with unit e1 = s1×s0/|s1×s0|. Without
                     // the normalisation ζ carries an extra sin2θ and low-
                     // resolution widths come out ~10× too wide.
@@ -301,6 +281,9 @@ PredictionResult ReflectionPredictor::predict(
     const double inv_lambda = 1.0 / lambda;
     const Eigen::Vector3d s0(0.0, 0.0, inv_lambda);
     const Eigen::Matrix3d& UB = request.orientation.ub();
+    const Eigen::Vector3d axis = spindle_axis_unit(
+        request.settings.spindle_ay, request.settings.spindle_az
+    );
     const bool still = std::fabs(
                            request.scan.phi_end_deg - request.scan.phi_start_deg
                        ) < 1e-12;
@@ -381,7 +364,7 @@ PredictionResult ReflectionPredictor::predict(
                 if (request.settings.exclude_cusp) {
                     const double qn = q0.norm();
                     if (qn > 1e-12 &&
-                        std::fabs(q0.x()) / qn <
+                        std::fabs(axis.dot(q0)) / qn <
                             request.settings.cusp_fraction) {
                         continue;
                     }
@@ -410,7 +393,8 @@ PredictionResult ReflectionPredictor::predict(
                         margin_px,
                         request.settings.use_panel_beam,
                         request.settings.panel_beam_x_mm,
-                        request.settings.panel_beam_y_mm
+                        request.settings.panel_beam_y_mm,
+                        axis
                     );
                     if (!ev.ok) {
                         continue;

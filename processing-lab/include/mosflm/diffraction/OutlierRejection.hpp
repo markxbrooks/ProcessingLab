@@ -9,9 +9,15 @@
 
 namespace mosflm::diffraction {
 
-/// IBAD-style FLAG bit for a symmetry-mate outlier (Aimless rejects any
-/// non-zero FLAG). Chosen outside the PROCESS measurement bits (1..64).
-constexpr int kIbadSymmetryOutlier = 128;
+/// FLAG bit for a symmetry-mate outlier.
+///
+/// Aimless only rejects the Mosflm FLAG bits 1, 2, 4, 8, 16 and 32 (and XDS
+/// misfits from ``XDS_ASCII.HKL``). Any other bit — including the previous
+/// choice of 128 — is kept, so CORRECT outliers were merged back in. Bit 4
+/// is MOSFLM ``Negative < 5σ``: Aimless rejects it and has no ``KEEP``
+/// override for it. PROCESS also uses bit 4 for a profile intensity below
+/// −5σ; OR-ing the two meanings is fine (both are rejects).
+constexpr int kIbadSymmetryOutlier = 4;
 
 /// Controls for :func:`reject_symmetry_outliers`.
 struct OutlierRejectionSettings {
@@ -71,7 +77,7 @@ struct OutlierRejectionResult {
 /// Groups of exactly 2, which leave-one-out cannot reach, are screened by the
 /// symmetric test described on ``screen_pairs`` and flagged as a unit.
 /// Sets ``flag |= kIbadSymmetryOutlier``. Intensities and σ are unchanged.
-/// ``compute_data_quality`` and Aimless both treat non-zero FLAG as rejected.
+/// ``compute_data_quality`` skips any non-zero FLAG; Aimless rejects bit 4.
 [[nodiscard]] OutlierRejectionResult reject_symmetry_outliers(
     const crystal::CrystalMetadata& crystal,
     std::vector<crystal::MosflmReflection>& reflections,

@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <iomanip>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -377,7 +378,7 @@ int main() {
         CHECK(params.find("unit_cell")->string() == "fixed");
         CHECK(params.find("mosaicity")->string() == "estimated");
         CHECK(contains(slurp(work / "from_xds" / "process.log"),
-                       "Refine:        orientation, mosaicity; fixed: cell, distance, beam, tilt_twist"));
+                       "Refine:        orientation, mosaicity; fixed: cell, distance, beam, tilt_twist, spindle_axis"));
         // The final model's matrix belongs to its cell.
         const auto& x = *src.find("experiment");
         CHECK(std::fabs(x.find("orientation")->find("unit_cell")->find("a")->number() -
@@ -387,7 +388,18 @@ int main() {
         CHECK_EQ(run(work, "run --from xds --refine orientation --output-dir fix_mosaic", "fix_mosaic.out"), 0);
         const std::string script = slurp(work / "fix_mosaic" / "mosflm" / "mosflm.in");
         CHECK(contains(script, "REFINE ORIENTATION\n"));
-        CHECK(contains(script, "MOSAIC 0.15"));
+        // Emit the AUTOSIGMA-refined mosaicity when one exists, the 0.05°
+        // seed otherwise. A 1-frame insulin run typically never refines it.
+        {
+            const double mosaic =
+                src.find("experiment")->find("mosaicity_deg")->number();
+            std::ostringstream mosaic_line;
+            mosaic_line << std::fixed << std::setprecision(5) << "MOSAIC " << mosaic;
+            CHECK(contains(script, mosaic_line.str()));
+            if (std::fabs(mosaic - 0.05) < 5e-4) {
+                CHECK(contains(script, "MOSAIC 0.05"));
+            }
+        }
         CHECK(record(work / "fix_mosaic", "process.json").find("refinement")->find("parameters")
                   ->find("mosaicity")->string() == "fixed");
         CHECK(record(work / "fix_mosaic", "input.json").find("experiment")->find("refinement_policy")

@@ -136,7 +136,7 @@ box. The refinement policy is printed with the metadata:
 
 ```text
   Mosaicity:     0.101°  [previous run]  (re-estimated)
-  Refine:        orientation, mosaicity; fixed: cell, distance, beam, tilt_twist
+  Refine:        orientation, mosaicity; fixed: cell, distance, beam, tilt_twist, spindle_axis
 ```
 
 `--refine` changes it. `--refine orientation,cell` also refines the cell,

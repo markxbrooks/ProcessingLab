@@ -595,6 +595,12 @@ XparmGeometry xparm_from_control(const control::ControlSession& session) {
         g.amat = st.amat;
         g.has_amat = true;
     }
+    {
+        const Eigen::Vector3d n = spindle_axis_unit(st.spindle_ay, st.spindle_az);
+        g.rot_axis[0] = n.x();
+        g.rot_axis[1] = n.y();
+        g.rot_axis[2] = n.z();
+    }
     return g;
 }
 

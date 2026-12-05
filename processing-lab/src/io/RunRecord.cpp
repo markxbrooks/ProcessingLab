@@ -131,6 +131,7 @@ Json final_experiment(const Json& input, const control::ControlState& st, int fi
     d["pixel_size_mm"] = Json(Json::Object{{"x", pick(st.has_pixel, st.pixel_x_mm, "pixel_size", 0)},
                                            {"y", pick(st.has_pixel, st.pixel_y_mm, "pixel_size", 1)}});
     d["tilt_twist_mrad"] = Json(Json::Object{{"tilt", st.tilt_mrad}, {"twist", st.twist_mrad}});
+    d["spindle_axis"] = Json(Json::Object{{"y", st.spindle_ay}, {"z", st.spindle_az}});
     if (const Json* e = input.find("experiment"); e != nullptr && e->find("detector_size_px") != nullptr) {
         d["size_px"] = *e->find("detector_size_px");
     }
@@ -357,6 +358,7 @@ Json settings_json(const control::ControlState& st) {
     if (st.refine_distance) what.push_back("distance");
     if (st.refine_beam) what.push_back("beam");
     if (st.refine_tilt_twist) what.push_back("tilt_twist");
+    if (st.refine_spindle_axis) what.push_back("spindle_axis");
     r["parameters"] = std::move(what);
     s["refinement"] = std::move(r);
     s["threads"] = st.nproc;
@@ -658,6 +660,7 @@ void ProcessRecord::end_stage(const control::ControlGoResult& r, const control::
         params["detector_distance"] = st.refine_distance ? "refined" : "fixed";
         params["beam_centre"] = st.refine_beam ? "refined" : "fixed";
         params["detector_tilt_twist"] = st.refine_tilt_twist ? "refined" : "fixed";
+        params["spindle_axis"] = st.refine_spindle_axis ? "refined" : "fixed";
         params["mosaicity"] = st.mosaic_from_user ? "fixed" : "estimated";
         ref["parameters"] = std::move(params);
         ref["unit_cell_constraint"] = st.has_symmetry ? "space_group_metric" : "none";
@@ -1079,6 +1082,10 @@ PreviousModel read_final_model(const Json& x, const Json& input, const std::file
     m.pixel_mm = {need(&pixel, "x").number(), need(&pixel, "y").number()};
     const Json& tt = need(&det, "tilt_twist_mrad");
     m.tilt_twist_mrad = {need(&tt, "tilt").number(), need(&tt, "twist").number()};
+    if (const Json* ax = det.find("spindle_axis");
+        ax != nullptr && ax->find("y") != nullptr && ax->find("z") != nullptr) {
+        m.spindle_yz = {ax->find("y")->number(), ax->find("z")->number()};
+    }
     m.mosaicity_deg = need(&x, "mosaicity_deg").number();
 
     const Json& o = need(&x, "orientation");

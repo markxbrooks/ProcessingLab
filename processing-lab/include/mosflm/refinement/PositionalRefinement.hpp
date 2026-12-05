@@ -44,6 +44,15 @@ struct PositionalRefinementSettings {
     bool refine_beam{true};
     /// Detector tilt/twist (MOSFLM ``ROTMAT2`` ray–plane model).
     bool refine_tilt_twist{true};
+    /// Goniometer axis direction: two small components of
+    /// ``n = normalize(1, ay, az)``. Off by default so a single-φ pool
+    /// cannot trade the axis against the crystal misset.
+    bool refine_spindle_axis{false};
+    /// Starting axis (and the held value when not refined).
+    double spindle_ay{0.0};
+    double spindle_az{0.0};
+    /// Cap on ``hypot(ay, az)`` (~50 mrad).
+    double max_spindle_axis{0.05};
     int max_iterations{12};
     /// Minimum observations kept after outlier rejection.
     std::size_t min_observations{50};
@@ -80,6 +89,9 @@ struct PositionalRefinementResult {
     /// Refined detector tilt / twist (mrad; ``use_rotmat2`` model).
     double tilt_mrad{};
     double twist_mrad{};
+    /// Refined spindle axis, ``n = normalize(1, ay, az)``.
+    double spindle_ay{};
+    double spindle_az{};
     double rms_initial_px{};
     double rms_px{};
     /// Final rms of the detector residuals alone (px), and of the φ
@@ -109,7 +121,8 @@ struct PositionalRefinementResult {
 /// (it only shifts φ and is invisible in X/Y), the
 /// cell restricted to the metric allowed by the space group (via
 /// :class:`MetricTensorProjector`), the crystal-to-detector distance, the
-/// direct-beam position and the detector tilt/twist.
+/// direct-beam position, the detector tilt/twist and (Global) the spindle
+/// axis direction.
 class PositionalRefiner {
 public:
     /// Refine geometry.

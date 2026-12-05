@@ -2,6 +2,7 @@
  * PositionalRefiner: recover distance, beam, tetragonal cell and misset
  * from synthetic thaumatin-like spot centroids.
  */
+#include "mosflm/geometry/LabFrame.hpp"
 #include "mosflm/geometry/OrientationMatrix.hpp"
 #include "mosflm/refinement/PositionalRefinement.hpp"
 #include "mosflm/refinement/PostRefinement.hpp"
@@ -211,6 +212,47 @@ int main() {
         CHECK(good.ok && good.improved);
         CHECK(good.predicted_shift_px > 1.5);  // a large, legitimate correction
         CHECK(std::fabs(good.distance_mm - 199.78) < 0.1);
+    }
+
+    // Spindle axis: two components of n = normalize(1, ay, az). XDS refines
+    // this to a few mrad off +X; without it, high-radius quadrant dy stays
+    // above 0.3 px. Recover a known 6 / −7 mrad tilt from synthetic spots.
+    {
+        const double ay_true = 0.006;
+        const double az_true = -0.007;
+        const Eigen::Vector3d axis_true = mosflm::spindle_axis_unit(ay_true, az_true);
+        std::vector<PositionalObservation> obs_ax;
+        while (obs_ax.size() < 500) {
+            const int h = hk(rng), k = hk(rng), l = ll(rng);
+            const Eigen::Vector3d q = om_true.miller_to_lab(h, k, l);
+            if (q.norm() < 1e-9 || q.norm() > 1.0 / 1.6) {
+                continue;
+            }
+            for (double phi : ewald_phi_solutions_deg(q, lam, axis_true)) {
+                if (phi < 0.0 || phi > 40.0) {
+                    continue;
+                }
+                double x = 0, y = 0;
+                if (predict_xdet_ydet_px(
+                        om_true, h, k, l, phi, lam, det_true, bx_true, by_true, x, y,
+                        axis_true
+                    ) &&
+                    x > 0 && y > 0 && x < 4148 && y < 4362) {
+                    obs_ax.push_back({h, k, l, phi + 0.05, x + noise(rng), y + noise(rng), 1.0});
+                }
+            }
+        }
+        PositionalRefinementSettings sax;
+        sax.refine_spindle_axis = true;
+        const auto ra = PositionalRefiner{}.refine(
+            om_true, p4, lam, det_true, bx_true, by_true, obs_ax, sax
+        );
+        std::cout << "spindle axis rms " << ra.rms_initial_px << " -> " << ra.rms_px
+                  << " ay=" << ra.spindle_ay << " az=" << ra.spindle_az << '\n';
+        CHECK(ra.ok && ra.improved);
+        CHECK(ra.rms_px < 0.5);
+        CHECK(std::fabs(ra.spindle_ay - ay_true) < 0.0015);
+        CHECK(std::fabs(ra.spindle_az - az_true) < 0.0015);
     }
 
     return mosflm_test::finish("positional_refinement");

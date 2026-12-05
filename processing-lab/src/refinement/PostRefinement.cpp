@@ -10,23 +10,8 @@
 namespace mosflm::refinement {
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
-constexpr double kRad = kPi / 180.0;
-
 Eigen::Matrix3d rotation_xyz_deg(double dx, double dy, double dz) {
     return rotmat_from_missetting(dx, dy, dz, true);
-}
-
-Eigen::Matrix3d rotation_x_deg(double phi_deg) {
-    const double r = phi_deg * kRad;
-    const double c = std::cos(r);
-    const double s = std::sin(r);
-    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
-    R(1, 1) = c;
-    R(1, 2) = -s;
-    R(2, 1) = s;
-    R(2, 2) = c;
-    return R;
 }
 
 UnitCell scale_cell(const UnitCell& c0, double s) {
@@ -58,10 +43,12 @@ ResidualStats evaluate_residuals(
     double wsum_pos = 0.0;
     double wres2_pos = 0.0;
 
+    const Eigen::Vector3d axis =
+        spindle_axis_unit(settings.spindle_ay, settings.spindle_az);
     for (const auto& o : obs) {
         const Eigen::Vector3d q0 = orient.miller_to_lab(o.h, o.k, o.l);
         const double phi_pred =
-            nearest_ewald_phi_deg(q0, wavelength_A, o.phi_obs_deg);
+            nearest_ewald_phi_deg(q0, wavelength_A, o.phi_obs_deg, axis);
         if (!std::isfinite(phi_pred)) {
             continue;
         }
@@ -82,7 +69,7 @@ ResidualStats evaluate_residuals(
             if (!predict_xdet_ydet_px(
                     orient, o.h, o.k, o.l, phi_pred, wavelength_A,
                     settings.detector, settings.beam_x_mm, settings.beam_y_mm,
-                    xdet, ydet
+                    xdet, ydet, axis
                 )) {
                 continue;
             }
@@ -112,52 +99,19 @@ ResidualStats evaluate_residuals(
 
 std::vector<double> ewald_phi_solutions_deg(
     const Eigen::Vector3d& q0,
-    double wavelength_A
+    double wavelength_A,
+    const Eigen::Vector3d& axis
 ) {
-    std::vector<double> out;
-    if (!(wavelength_A > 0.0)) {
-        return out;
-    }
-    const double qy = q0.y();
-    const double qz = q0.z();
-    const double q2 = q0.squaredNorm();
-    // qy sinφ + qz cosφ = −(λ/2) |q|²
-    const double rhs = -0.5 * wavelength_A * q2;
-    const double amp = std::hypot(qy, qz);
-    if (amp < 1e-15) {
-        return out;
-    }
-    if (std::fabs(rhs) > amp + 1e-12) {
-        return out;
-    }
-    const double cos_alpha = qz / amp;
-    const double sin_alpha = qy / amp;
-    const double alpha = std::atan2(sin_alpha, cos_alpha);
-    const double arg = std::clamp(rhs / amp, -1.0, 1.0);
-    const double delta = std::acos(arg);
-    const double phi1 = (alpha + delta) / kRad;
-    const double phi2 = (alpha - delta) / kRad;
-    out.push_back(phi1);
-    if (std::fabs(delta) > 1e-9) {
-        out.push_back(phi2);
-    }
-    for (double& p : out) {
-        while (p > 180.0) {
-            p -= 360.0;
-        }
-        while (p <= -180.0) {
-            p += 360.0;
-        }
-    }
-    return out;
+    return ewald_phi_solutions_about_axis_deg(q0, wavelength_A, axis);
 }
 
 double nearest_ewald_phi_deg(
     const Eigen::Vector3d& q0,
     double wavelength_A,
-    double target_deg
+    double target_deg,
+    const Eigen::Vector3d& axis
 ) {
-    const auto sols = ewald_phi_solutions_deg(q0, wavelength_A);
+    const auto sols = ewald_phi_solutions_deg(q0, wavelength_A, axis);
     if (sols.empty()) {
         return std::numeric_limits<double>::quiet_NaN();
     }
@@ -187,14 +141,15 @@ bool predict_xdet_ydet_px(
     double beam_x_mm,
     double beam_y_mm,
     double& xdet_px,
-    double& ydet_px
+    double& ydet_px,
+    const Eigen::Vector3d& axis
 ) {
     if (!(wavelength_A > 0.0)) {
         return false;
     }
     const Eigen::Vector3d q0 = orientation.miller_to_lab(h, k, l);
     const Eigen::Vector3d s0(0.0, 0.0, 1.0 / wavelength_A);
-    const Eigen::Vector3d s1 = s0 + rotation_x_deg(phi_deg) * q0;
+    const Eigen::Vector3d s1 = s0 + rotation_about_axis_deg(axis, phi_deg) * q0;
     double x_mm = 0.0;
     double y_mm = 0.0;
     if (!detector.lab_to_detector_mm(s1, x_mm, y_mm)) {
