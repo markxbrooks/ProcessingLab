@@ -443,8 +443,11 @@ C-API path, so no measurement here is affected. Worth fixing or documenting
 before anyone enables `apply_lp`.
 
 **Stage 4 — outlier rejection — shipped in CORRECT (`OUTLIER`, default ON).**
-Iterative leave-one-out `|I − Ī| / σ > 3` sets FLAG bit 128; intensities are
-unchanged so Aimless still sees unmerged batches. Measured on the
+Iterative leave-one-out `|I − Ī_loo| / √(σ² + 1/w_loo) > 3` sets FLAG bit
+**4**; intensities are unchanged so Aimless still sees unmerged batches.
+(It set bit 128 until 2026-12-05. Aimless rejects only the Mosflm bits
+1, 2, 4, 8, 16 and 32, so bit 128 was kept and these outliers were merged
+back in — see `doc/COMPARISON_PLAN.md` §1.7.) Measured on the
 Stage-1-scaled thaumatin list (λ=25):
 
 | Case | obs | R-meas | I/σ | CC½ | shell-1 | Chi²~ |
