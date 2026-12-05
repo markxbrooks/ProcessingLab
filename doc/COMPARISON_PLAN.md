@@ -751,28 +751,94 @@ PL records 6% fewer observations than DIALS or XDS in every shell.
 **Gate:** PL / DIALS observation ratio at least 0.98 in every shell to
 1.5 Å, with no shell's R-meas worse than before.
 
-#### Stage 3 progress (2026-12-05) — classification started
+#### Stage 3 results (2026-12-05)
 
-Matching XDS `XDS_ASCII.HKL` to `pl_laue2/correct.mtz` by detector
-position and frame (ASU-key matching fails across programs because the
-representative mate differs). Of 1,499,349 XDS observations, **114,185
-(7.6%)** have no PL neighbour within ±2 px and ±2 frames — consistent
-with the unmerged count ratio 0.93.
+Matching XDS `XDS_ASCII.HKL` to PL by detector position and frame (ASU-key
+matching fails across programs). Against `pl_lpfloor/correct.mtz`: of
+1,499,349 XDS observations, **113,984 (7.6%)** have no PL neighbour within
+±2 px and ±2 frames.
+
+**1. PROCESS funnel counters** (`pl_s3class`, instrumented omit ledger).
+preds 11,079,544 → integrated 1,409,062. Of 1,013,640 omissions:
+
+| Reason | Count | Share |
+| --- | --- | --- |
+| `!ok` / failed box | 1,009,791 | 99.6% |
+| overlap (all slices) | 2,219 | 0.2% |
+| sweep-edge partial | 1,630 | 0.2% |
+| MINFRAC | 0 | 0% |
+| too few background | 0 | 0% |
+
+Almost every `!ok` is `n_peak == 0 || n_masked > 0` in `MeasurementBox`
+(any DEFPIX/gap/bad pixel under the peak rejected the whole spot).
+
+**2. XY+frame classification of XDS misses**
+(`tools/headtohead/classify_pl_misses.py`, notes `$S/notes/stage3_missing/`):
 
 | Class | Count | Share of misses |
 | --- | --- | --- |
-| other (not yet sub-classified) | 107,228 | 93.9% |
-| detector edge (≤8 px) | 5,392 | 4.7% |
-| module gap (≤5 px) | 1,136 | 1.0% |
-| sweep ends (frames 1–5 or 2395–2400) | 460 | 0.4% |
-| spindle line | 24 | 0.0% |
+| other_unmatched (no PL omit/prediction nearby) | 80,985 | 71.0% |
+| `!ok` (matched omit ledger) | 26,029 | 22.8% |
+| detector edge | 5,392 | 4.7% |
+| module gap | 1,156 | 1.0% |
+| sweep ends | 438 | 0.4% |
+| overlap_sum | 14 | 0.0% |
 
-The geometric classes are small. The deficit is mostly in `other`, and it
-grows with angle (1,374 beyond 6 Å, 44,715 in 2–1.5 Å, 35,738 beyond
-1.5 Å). Next: split `other` into spatial overlap, `MINFRAC`, and too-few
-background using PL's prediction/omission counters — then recover the
-largest of those, one class per run. Notes:
-`$S/notes/stage3_missing/`.
+Among the planned omit classes, **`!ok` is the only large one**. The
+majority of XDS-only spots leave no PL trace at all (prediction coverage).
+
+**3. Lever A — relax `!ok` (`pl_s3ok`).** Omit only when `n_peak == 0`;
+masked peak pixels no longer kill the spot. Integrated 1,409,062 →
+**1,461,431**; accepted PL/XDS **0.937 → 0.967**. Rfree mean unchanged vs
+`pl_lpfloor` (1.50 Å 0.1802 vs 0.1797, 0.3σ; 1.30 Å 0.1955 vs 0.1951).
+Per-shell obs ratios to 1.5 Å: **0.95–1.00**, several shells still below
+the 0.98 gate (worst ~0.949 at 4.24 Å). Low-shell R-meas 0.053 vs
+`pl_laue2` 0.048 — slightly worse. Gate **not cleared**.
+
+**4. Lever B — widen prediction reach (`pl_s3pred`).** ±3σ+osc → ±4σ+osc.
+preds 11.0M → 13.8M; integrated **unchanged** at 1.409M — every extra
+prediction was `!ok`. Reverted.
+
+**5. Kept change.** Lever A (`n_masked` no longer rejects). Stage 3 gate
+(0.98 in every shell) is not met; the remaining gap is prediction
+coverage (`other_unmatched`), which needs a different lever than reach
+padding. Stage 4 leads next for the Rfree/CC½ gap at 1.30 Å.
+
+### 2.5b Scan-varying mosaicity (Mosflm / DIALS ideas)
+
+XDS `INTEGRATE.LP` mosaicity dips then rises late (~0.058° → ~0.082°).
+PL under the φ≳90° upward freeze held applied MOSAIC near ~0.06° while
+raw SIGMAR fits still edged up. DIALS keeps one global `sigma_m` at
+integrate start and models reflecting-range ESD per image block. Prior
+weak-dose A/B (global post-φ=180 bump) was headline-neutral.
+
+**0. Instrument.** `mosaic_trace.csv` each AUTOSIGMA update
+(`phi,frame,fit,ema,applied,frozen,n_ref,newald`); plot helper
+`tools/headtohead/plot_mosaic_trace.py`. Notes:
+`$S/notes/mosaic_scanvary/`.
+
+**1. Lever A — unfreeze upward tracking (`pl_mosaic_a`).** Removed the
+φ≳90° upward freeze; EMA + asymmetric step kept. Applied last **0.0766°**
+(≈ XDS late); NEWALD med ~4582; Rfree within Stage 0 noise of
+`pl_lpfloor` (r150 −0.0005 / 0.2σ). **R-meas worse in every shell** vs
+`pl_lpfloor` (same shape as `pl_s3ok` — Stage 3 `!ok` already in tree).
+Freeze **restored**; A not kept.
+
+**2. Lever B — block-local σ_M schedule for prediction (`pl_mosaic_b`).**
+Global applied MOSAIC still freezes; each fit appends `(φ, EMA)` to
+`mosaic_schedule`; `make_process_request` sets
+`prediction.mosaic_spread_deg` from `mosaic_for_prediction(φ)` (step
+function). Applied last 0.0654° (32 freezes); EMA schedule last
+**0.0765°** (tracks XDS late rise). NEWALD med ~4588; early first-block
+NEWALD no jump vs `pl_lpfloor`. Rfree vs `pl_lpfloor` −0.0005 / −0.0004
+(0.2–0.3σ); vs `pl_s3ok` **0.0σ**. R-meas matches `pl_s3ok` /
+`pl_mosaic_a` (strict “no shell worse than `pl_lpfloor`” still fails via
+the Stage 3 confound). Mosflm-style ESTIMATE seed (§3) not run: early
+σ_M not ≫ XDS.
+
+**Kept:** trace + Lever B schedule. Does **not** replace Stage 4
+(profile at merge). Standing rules unchanged (one lever per run; no live
+Sweep refine; stored `I` = summation).
 
 ### 2.6 Stage 4: a profile estimate good enough to combine
 

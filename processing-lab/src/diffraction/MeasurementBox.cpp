@@ -1096,9 +1096,12 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
             }
         }
         r.npix_peak = n_peak;
-        // A masked pixel under the peak (module gap, beamstop, bad pixel)
-        // makes the measurement incomplete: reject, as MOSFLM does.
-        if (n_peak == 0 || r.n_masked > 0) {
+        // Keep measuring when some peak pixels are masked (module gap /
+        // DEFPIX / bad pixel) as long as ≥1 valid peak count remains.
+        // Rejecting on any ``n_masked > 0`` (MOSFLM-strict) was the largest
+        // Stage 3 omit class (~1M slices). Widening prediction reach alone
+        // did not recover observations; relaxing this did (PL/XDS 0.937→0.967).
+        if (n_peak == 0) {
             r.ok = false;
             out.push_back(r);
             continue;

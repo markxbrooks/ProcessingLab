@@ -99,7 +99,7 @@ struct PredictionSettings {
     /// a Gaussian in φ with σφ = σ_M / ζ, where σ_M is
     /// ``mosaic_spread_deg`` (XDS ``REFLECTING_RANGE_E.S.D.``) and
     /// ζ = |m·(ŝ1 × ŝ0)| is the inverse rotation Lorentz factor. A reflection
-    /// is predicted on every frame within ``±(4σφ + 2·osc)`` of φc; slices
+    /// is predicted on every frame within ``±(3σφ + osc)`` of φc; slices
     /// beyond the ±3σ core carry ``fraction`` < 0.001. The mosaicity sample
     /// uses only |ζ Δφ| ≤ 1°, so that reach does not set the next σ_M.
     bool rocking_model{false};

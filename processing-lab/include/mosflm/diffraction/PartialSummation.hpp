@@ -37,9 +37,14 @@ struct PartialSummationSettings {
 /// :param slices: Per-frame rows (order irrelevant).
 /// :param settings: Options.
 /// :return: Summed reflections sorted by batch.
+/// :param n_dropped_no_core: If non-null, set to the number of reflection
+///     groups whose every core slice carried the spatial-overlap flag (or
+///     had no core slice at all) and were therefore dropped.
 [[nodiscard]] std::vector<crystal::MosflmReflection> sum_partial_slices(
     std::vector<crystal::MosflmReflection> slices,
-    const PartialSummationSettings& settings = {}
+    const PartialSummationSettings& settings = {},
+    std::size_t* n_dropped_no_core = nullptr,
+    std::vector<crystal::MosflmReflection>* dropped_mains = nullptr
 );
 
 /// Result of :func:`fit_rocking_width`.

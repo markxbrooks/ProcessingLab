@@ -678,6 +678,12 @@ void ProcessRecord::end_stage(const control::ControlGoResult& r, const control::
         counts["profile_fitted_observations"] = p.n_profile_ok;
         counts["overlapped_observations"] = p.n_overlapped;
         counts["omitted"] = p.n_omitted;
+        counts["omit_not_ok"] = p.n_omit_not_ok;
+        counts["omit_few_bg"] = p.n_omit_few_bg;
+        counts["omit_minfrac"] = p.n_omit_minfrac;
+        counts["omit_overlap_sum"] = p.n_omit_overlap_sum;
+        counts["omit_sweep_edge"] = p.n_omit_sweep_edge;
+        counts["overlap_flagged_slices"] = p.n_overlap_flagged;
         counts["integrated_reflections"] = p.mosflm_reflections.size();
         in["counts"] = std::move(counts);
         // DEFPIX: how the pixels were classified (docs/RUN_RECORDS.md).

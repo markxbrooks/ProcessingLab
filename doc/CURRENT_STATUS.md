@@ -1,10 +1,17 @@
 # ProcessingLab — current status and critique
 
-**Date:** 2026-12-04
-**Repository state:** `fix/sweep-refinement-residual-gate`; the Phase 3/4 +
-close-1.5Å + residual tranche and the review fixes below are committed together
-**Review:** `doc/critique_phase3_phase4.md` — independent review of this
-tranche (build/test state, two blocking defects, measured before/after)
+**Date:** 2026-12-05
+**Repository state:** `fix/sweep-refinement-residual-gate`
+**Head-to-head:** `doc/COMPARISON_PLAN.md` Stages 0–3 on
+`session_20261204_headtohead`. Stage 2 cleared (`pl_lpfloor`: post-LP σ
+floor; Rfree mean 0.1797 / 0.1951). Stage 3 partial: `!ok` mask policy
+→ PL/XDS 0.937→0.967 (`pl_s3ok`); 0.98 shell gate not met (remaining
+misses mostly unpredicted). Scan-varying mosaicity: Lever A (unfreeze)
+failed R-meas gate; Lever B (block-local EMA schedule for prediction,
+freeze kept) is in tree — Rfree/R-meas headline-neutral vs `pl_s3ok`
+(§2.5b). Stage 4 next for the 1.30 Å Rfree/CC½ gap.
+**Review:** `doc/critique_phase3_phase4.md` — independent review of the
+Phase 3/4 tranche (build/test state, two blocking defects, measured before/after)
 **Reference dataset:** thaumatin, Eiger 16M, 2400 × 0.15°, λ = 0.9795 Å, 200 mm
 **Evidence:** `~/Downloads/thaumatin_9_1-processinglab/session_20261029_055715` (ProcessingLab),
 `session_20261028_200001/03-integrate/xds` (XDS control),
@@ -14,7 +21,8 @@ tranche (build/test state, two blocking defects, measured before/after)
 `session_20261204_close15a` (honest σ + mid-res levers),
 `session_20261204_residual` (MOSAIC φ≥90 freeze, profile A/B, post-sweep cell),
 `session_20261204_weakdose_final` (dose/SIGMA_XY A/Bs + scaled cumulative),
-`session_20261204_ringmask` (DEFPIX inner-shadow, radius-stratified Global, spindle axis, profile σ)
+`session_20261204_ringmask` (DEFPIX inner-shadow, radius-stratified Global, spindle axis, profile σ),
+`session_20261204_headtohead` (four-program DIMPLE comparison)
 
 ---
 
@@ -64,13 +72,15 @@ grow with dose while XDS's grows 57%.
    - **`SCALED_CUMULATIVE_RMEAS`** now emits after SCALE+OUTLIER (image 1
      23.9%, final **17.5%** over 2400 images) for comparison with XDS’s
      flat 14.1–14.9% DATA_RANGE curve.
-3. **Weak-data / dose-mosaic A/Bs.** The only clean A/B is the post-φ=180
-   dose rise 0.068→0.075°: headline-neutral (19.3% both; NEWALD slightly
-   higher). The v1–v3 23–28% regressions changed several levers per run
-   (MOSAIC policy, SIGMA_XY box apply, bg-reject, radial residual) and
-   none was isolated; the radial-beam attribution is unsupported (the run
-   with that term off was 28.3%). Freeze-only policy kept; SIGMA_XY apply
-   and the radial residual term are removed.
+3. **Weak-data / dose-mosaic A/Bs.** The only clean early A/B is the
+   post-φ=180 dose rise 0.068→0.075°: headline-neutral (19.3% both;
+   NEWALD slightly higher). Head-to-head scan-varying follow-up
+   (`COMPARISON_PLAN` §2.5b, `notes/mosaic_scanvary/`): unfreezing
+   upward MOSAIC tracked XDS late rise but failed the R-meas gate;
+   Lever B keeps the freeze for applied MOSAIC and feeds prediction from
+   a φ-step EMA schedule — Rfree 0.0σ vs `pl_s3ok`, R-meas matched.
+   Freeze-only applied policy + schedule kept; SIGMA_XY apply and the
+   radial residual term remain removed.
 
 Two defects found in the new CORRECT modules are fixed in this commit: a
 leave-one-out variance omission that made the outlier threshold

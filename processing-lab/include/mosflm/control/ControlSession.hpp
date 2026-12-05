@@ -178,6 +178,28 @@ struct ControlState {
     int good_xy_blocks{0};
     /// φ covered so far in PROCESS (deg); used to freeze upward MOSAIC.
     double process_phi_covered_deg{0.0};
+    /// Last PROCESS frame number / NEWALD (for mosaic_trace.csv).
+    int mosaic_trace_frame{0};
+    std::size_t mosaic_trace_newald{0};
+    /// AUTOSIGMA mosaic updates written to ``mosaic_trace.csv`` at PROCESS end.
+    struct MosaicTraceRow {
+        double phi_deg{0.0};
+        int frame{0};
+        double fit_deg{0.0};
+        double ema_deg{0.0};
+        double applied_deg{0.0};
+        int frozen{0};
+        std::size_t n_ref{0};
+        std::size_t newald{0};
+    };
+    std::vector<MosaicTraceRow> mosaic_trace;
+    /// Lever B: scan-varying σ_M for prediction (EMA vs φ). Step function:
+    /// frame at φ uses the latest entry with ``phi_mid ≤ φ``.
+    struct MosaicScheduleEntry {
+        double phi_mid_deg{0.0};
+        double mosaic_deg{0.0};
+    };
+    std::vector<MosaicScheduleEntry> mosaic_schedule;
     /// Auto-write GXPARM.XDS after PROCESS (default ON). Override path with
     /// ``XPARMOUT``; disable with ``XPARMOUT OFF``.
     bool auto_gxparm{true};

@@ -153,8 +153,9 @@ struct MeasurementBoxSettings {
     /// Optional INIT/DEFPIX-lite trusted mask (row-major, 1=ok). Empty = all.
     std::vector<std::uint8_t> trusted_mask{};
     int trusted_width{0};
-    /// DEFPIX mask (row-major, 1 = ok, ``trusted_width`` wide): a rejected
-    /// pixel under the peak rejects the reflection, as a masked one does.
+    /// DEFPIX mask (row-major, 1 = ok, ``trusted_width`` wide). Masked peak
+    /// pixels are skipped; the spot is omitted only when no valid peak
+    /// pixel remains.
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask{};
     /// Aperture correction: intensities are divided by the fraction of the
     /// spot's flux the peak box encloses at that position (unset: none).

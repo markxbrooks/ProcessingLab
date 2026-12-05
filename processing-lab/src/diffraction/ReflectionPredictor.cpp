@@ -180,6 +180,8 @@ PredictionResult predict_rocking(
                     // Predict only within the ±3σ core (+ one osc), not the
                     // old 4σ+2·osc skirts that filled NEWALD with
                     // background-only slices (thaumatin: ~9k → target ~4k).
+                    // Stage 3 tried ±4σ+osc: preds rose 11M→14M but
+                    // integrated stayed flat — the extras were all !ok.
                     const double osc = std::max(f1 - f0, 0.0);
                     const double reach = 3.0 * sigma + osc;
                     if (phic + reach < f0 || phic - reach > f1) {

@@ -1719,10 +1719,9 @@ void collect_summed_observations(
 
 /// XDS reflecting-range estimate. :func:`diffraction::fit_rocking_width`
 /// returns σ_M, the median standard deviation of ε = ζ Δφ inside a fixed
-/// 1° cap. The first AUTOSIGMA hit adopts the fit in one step (so the
-/// oscillation-width default is not a crawling seed); later calls take 70%
-/// of the residual, capped at ±0.25° so a bad block cannot explode the
-/// width. Stops only when the applied change is &lt; 0.001°.
+/// 1° cap. First seed adopts the fit; later steps use EMA (α=0.3) and
+/// asymmetric gains (0.7 down / 0.35 up, +0.015° up cap). Apply if
+/// ``|Δ| ≥ 0.001°``.
 /// \return True if MOSAIC changed.
 bool estimate_rocking_width(
     ControlState& state,
@@ -1743,10 +1742,8 @@ bool estimate_rocking_width(
     );
     state.mosaic_fit_ema_set = true;
     const double target = state.mosaic_fit_ema_deg;
-    // Upward freeze after φ ≳ 90° with good xy (residual tranche). A
-    // post-φ=180 rise 0.068→0.075° was A/B'd on thaumatin and was
-    // headline-neutral (19.3% both; NEWALD slightly higher). Keep the freeze.
-    // Downward steps always remain allowed.
+    // Global MOSAIC: restore upward freeze (Lever A failed the R-meas gate).
+    // Lever B: still record EMA on mosaic_schedule for scan-varying prediction.
     const bool freeze_up =
         state.has_mosaic && state.process_phi_covered_deg >= 90.0 &&
         ((state.process_phi_covered_deg >= 180.0) ||
@@ -1755,12 +1752,15 @@ bool estimate_rocking_width(
     double mosaic = diffraction::mosaic_step_toward_fit(
         state.mosaic_deg, target, !state.has_mosaic
     );
+    bool frozen = false;
     if (freeze_up && mosaic > state.mosaic_deg + 1e-6) {
         if (target < state.mosaic_deg - 1e-6) {
             mosaic = diffraction::mosaic_step_toward_fit(
                 state.mosaic_deg, target, false
             );
         } else {
+            frozen = true;
+            mosaic = state.mosaic_deg;
             std::cout << std::fixed << std::setprecision(3) << "  SIGMAR: "
                       << fit->sigma_m_deg << " deg (EMA " << target
                       << ") from " << fit->n_reflections
@@ -1769,8 +1769,17 @@ bool estimate_rocking_width(
                       << state.process_phi_covered_deg << "° xyRMS="
                       << std::setprecision(2) << state.last_block_xy_rms_px
                       << " px)\n";
-            return false;
         }
+    }
+    // Schedule uses EMA so prediction can widen late even when applied freezes.
+    state.mosaic_schedule.push_back({state.process_phi_covered_deg, target});
+    state.mosaic_trace.push_back(
+        {state.process_phi_covered_deg, state.mosaic_trace_frame,
+         fit->sigma_m_deg, target, mosaic, frozen ? 1 : 0, fit->n_reflections,
+         state.mosaic_trace_newald}
+    );
+    if (frozen) {
+        return false;
     }
     std::cout << std::fixed << std::setprecision(3) << "  SIGMAR: "
               << fit->sigma_m_deg << " deg (EMA " << target << ") from "
@@ -1782,6 +1791,22 @@ bool estimate_rocking_width(
     state.mosaic_deg = mosaic;
     state.has_mosaic = true;
     return true;
+}
+
+/// σ_M for prediction at φ: latest schedule entry with phi_mid ≤ φ.
+double mosaic_for_prediction(const ControlState& state, double phi_deg) {
+    if (state.mosaic_schedule.empty()) {
+        return state.mosaic_deg;
+    }
+    double m = state.mosaic_schedule.front().mosaic_deg;
+    for (const auto& e : state.mosaic_schedule) {
+        if (e.phi_mid_deg <= phi_deg) {
+            m = e.mosaic_deg;
+        } else {
+            break;
+        }
+    }
+    return m;
 }
 
 void append_process_result(
@@ -1798,6 +1823,16 @@ void append_process_result(
     acc.n_overlapped += one.n_overlapped;
     acc.n_profile_ok += one.n_profile_ok;
     acc.n_omitted += one.n_omitted;
+    acc.n_omit_not_ok += one.n_omit_not_ok;
+    acc.n_omit_few_bg += one.n_omit_few_bg;
+    acc.n_omit_minfrac += one.n_omit_minfrac;
+    acc.n_omit_overlap_sum += one.n_omit_overlap_sum;
+    acc.n_omit_sweep_edge += one.n_omit_sweep_edge;
+    acc.n_overlap_flagged += one.n_overlap_flagged;
+    for (auto& e : one.omit_events) {
+        e.batch = batch;
+        acc.omit_events.push_back(e);
+    }
     acc.predictions.insert(
         acc.predictions.end(),
         std::make_move_iterator(one.predictions.begin()),
@@ -2141,6 +2176,16 @@ void print_process_run_summary(
               << " PROFILE-FITTED (strong)\n";
     std::cout << "  " << std::setw(8) << acc.n_overlapped << " OVERLAPPED\n";
     std::cout << "  " << std::setw(8) << acc.n_omitted << " OMITTED\n";
+    std::cout << "           of which:\n";
+    std::cout << "  " << std::setw(8) << acc.n_omit_not_ok << "   !ok / failed box\n";
+    std::cout << "  " << std::setw(8) << acc.n_omit_few_bg << "   too few background\n";
+    std::cout << "  " << std::setw(8) << acc.n_omit_minfrac << "   MINFRAC\n";
+    std::cout << "  " << std::setw(8) << acc.n_omit_overlap_sum
+              << "   overlap (all slices)\n";
+    std::cout << "  " << std::setw(8) << acc.n_omit_sweep_edge
+              << "   sweep-edge partial\n";
+    std::cout << "  " << std::setw(8) << acc.n_overlap_flagged
+              << " OVERLAP-FLAGGED slices (kept for mosaicity, stripped at sum)\n";
     if (!acc.mosflm_reflections.empty()) {
         double sum = 0.0;
         std::size_t n = 0;
@@ -2776,7 +2821,10 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     }
 
     diffraction::PredictionSettings prediction;
-    prediction.mosaic_spread_deg = state_.mosaic_deg;
+    // Lever B: scan-varying σ_M from EMA schedule (falls back to mosaic_deg).
+    const double phi_mid =
+        0.5 * (scan.phi_start_deg + scan.phi_end_deg);
+    prediction.mosaic_spread_deg = mosaic_for_prediction(state_, phi_mid);
     prediction.divh_deg = state_.has_divergence ? state_.divh_deg : 0.0;
     prediction.divv_deg = state_.has_divergence ? state_.divv_deg : 0.0;
     prediction.dmin_A = resolved_dmin_A(state_, image.metadata);
@@ -3562,6 +3610,9 @@ ControlGoResult ControlSession::go(
     diffraction::ProcessResult acc;
     crystal::CrystalMetadata crystal;
     std::size_t n_frames = 0;
+    state_.mosaic_trace.clear();
+    state_.mosaic_schedule.clear();
+    state_.process_phi_covered_deg = 0.0;
 
     // XDS INTEGRATE-style batch size for log sections.
     constexpr int k_log_batch = 25;
@@ -4051,6 +4102,8 @@ ControlGoResult ControlSession::go(
             if (n_frames == 0) {
                 crystal = outc.crystal;
             }
+            state_.mosaic_trace_frame = frame;
+            state_.mosaic_trace_newald = outc.stats.newald;
             if (want_periodic_postref) {
                 const int period = std::max(1, state_.postrefine_period);
                 const bool due =
@@ -4186,6 +4239,8 @@ ControlGoResult ControlSession::go(
             scan_lo = 1e300;
             scan_hi = -1e300;
             state_.process_phi_covered_deg = 0.0;
+            state_.mosaic_trace.clear();
+            state_.mosaic_schedule.clear();
             // Keep MOSAIC / divergence; geometry already updated.
             for (int chunk0 = first; chunk0 <= last; chunk0 += chunk_size) {
                 const int chunk1 = std::min(chunk0 + chunk_size - 1, last);
@@ -4257,8 +4312,19 @@ ControlGoResult ControlSession::go(
     if (state_.rocking_model && !state_.profile_3d &&
         !acc.mosflm_reflections.empty()) {
         const std::size_t n_slices = acc.mosflm_reflections.size();
-        acc.mosflm_reflections =
-            diffraction::sum_partial_slices(std::move(acc.mosflm_reflections));
+        std::size_t n_overlap_sum = 0;
+        std::vector<crystal::MosflmReflection> dropped_overlap;
+        acc.mosflm_reflections = diffraction::sum_partial_slices(
+            std::move(acc.mosflm_reflections), {}, &n_overlap_sum,
+            &dropped_overlap
+        );
+        acc.n_omit_overlap_sum += n_overlap_sum;
+        acc.n_omitted += n_overlap_sum;
+        for (const auto& r : dropped_overlap) {
+            acc.omit_events.push_back(
+                {r.xdet, r.ydet, r.batch, static_cast<std::uint8_t>(4)}
+            );
+        }
         // Sweeps: a reflection centred outside the integrated φ range with
         // less than half its rocking curve recorded reads far low (thaumatin:
         // median FRACTIONCALC 0.06). Single images keep all their partials.
@@ -4269,6 +4335,7 @@ ControlGoResult ControlSession::go(
                                 r.fractioncalc < 0.5f;
                      });
         acc.n_omitted += n_out;
+        acc.n_omit_sweep_edge += n_out;
         acc.mtz_reflections.clear();
         acc.mtz_reflections.reserve(acc.mosflm_reflections.size());
         for (const auto& r : acc.mosflm_reflections) {
@@ -4276,12 +4343,42 @@ ControlGoResult ControlSession::go(
         }
         std::cout << "  PARTIALS: summed " << n_slices << " slices into "
                   << acc.mosflm_reflections.size() << " reflections ("
-                  << n_out << " mostly unrecorded, centred outside phi " << scan_lo << "-"
+                  << n_overlap_sum << " all-overlap dropped, " << n_out
+                  << " mostly unrecorded, centred outside phi " << scan_lo << "-"
                   << scan_hi << " dropped)\n";
     }
     print_process_run_summary(
         acc, first, last, n_frames, crystal, state_.dmax_A, state_.dmin_A
     );
+    // Stage 3 omit ledger: XY+frame of every dropped prediction/sum.
+    {
+        const auto path = output_path(state_, "process_omits.csv");
+        std::ofstream ofs(path);
+        if (ofs) {
+            ofs << "batch,xdet,ydet,reason\n";
+            for (const auto& e : acc.omit_events) {
+                ofs << e.batch << ',' << e.xdet << ',' << e.ydet << ','
+                    << static_cast<int>(e.reason) << '\n';
+            }
+            std::cout << "  OMIT ledger: " << acc.omit_events.size()
+                      << " events → \"" << path.string() << "\"\n";
+        }
+    }
+    // Mosaicity AUTOSIGMA trace (fit / EMA / applied / freeze).
+    {
+        const auto path = output_path(state_, "mosaic_trace.csv");
+        std::ofstream ofs(path);
+        if (ofs) {
+            ofs << "phi,frame,fit_deg,ema_deg,applied_deg,frozen,n_ref,newald\n";
+            for (const auto& r : state_.mosaic_trace) {
+                ofs << r.phi_deg << ',' << r.frame << ',' << r.fit_deg << ','
+                    << r.ema_deg << ',' << r.applied_deg << ',' << r.frozen
+                    << ',' << r.n_ref << ',' << r.newald << '\n';
+            }
+            std::cout << "  MOSAIC trace: " << state_.mosaic_trace.size()
+                      << " updates → \"" << path.string() << "\"\n";
+        }
+    }
 
     // MTZ cell = final (positionally refined, symmetry-constrained) cell.
     if (n_frames > 0) {

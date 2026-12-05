@@ -499,6 +499,19 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
     const std::size_t n = out.integrated.size();
     out.mosflm_reflections.reserve(n);
     out.mtz_reflections.reserve(n);
+    out.omit_events.reserve(out.omit_events.size() + n / 8);
+
+    const auto record_omit = [&](const PredMeta& pm, std::uint8_t reason) {
+        double xdet = 0.0;
+        double ydet = 0.0;
+        cpp_mm_to_mosflm_xdet_yscale(
+            pm.x_mm, pm.y_mm, beam_x, beam_y, px, py,
+            request.detector.yscale, xdet, ydet
+        );
+        out.omit_events.push_back(
+            {static_cast<float>(xdet), static_cast<float>(ydet), 0, reason}
+        );
+    };
 
     for (std::size_t i = 0; i < n; ++i) {
         const auto& r = out.integrated[i];
@@ -510,6 +523,8 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         // Unmeasured / failed box → omit (IGFLAG 0 / −128 stand-in).
         if (!r.ok) {
             ++out.n_omitted;
+            ++out.n_omit_not_ok;
+            record_omit(pm, 1);
             continue;
         }
 
@@ -560,6 +575,8 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         // Too-few-bg (−64) is omitted by WRMTZ.
         if ((ibad & kIbadFewBg) != 0 && (ibad & ~kIbadFewBg) == 0) {
             ++out.n_omitted;
+            ++out.n_omit_few_bg;
+            record_omit(pm, 2);
             continue;
         }
 
@@ -665,6 +682,8 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
             if (request.min_fractioncalc > 0.0 &&
                 static_cast<double>(row.fractioncalc) < request.min_fractioncalc) {
                 ++out.n_omitted;
+                ++out.n_omit_minfrac;
+                record_omit(pm, 3);
                 continue;
             }
 
@@ -831,6 +850,7 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         row.flag = ibad;
         if (overlapped) {
             row.flag |= kFlagSpatialOverlap;
+            ++out.n_overlap_flagged;
         }
 
         // ASUPUT-style ASU packing for output indices.

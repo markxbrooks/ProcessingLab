@@ -10,6 +10,7 @@
 #include "mosflm/image/DiffractionImage.hpp"
 #include "mosflm/refinement/PostRefinement.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <iosfwd>
 #include <vector>
@@ -107,6 +108,22 @@ struct ProcessResult {
     std::size_t n_overlapped{0};
     std::size_t n_profile_ok{0};
     std::size_t n_omitted{0};  ///< IGFLAG 0 / −64 / −128 style skips
+    /// Split of :member:`n_omitted` (and post-sum drops) for Stage 3.
+    std::size_t n_omit_not_ok{0};
+    std::size_t n_omit_few_bg{0};
+    std::size_t n_omit_minfrac{0};
+    std::size_t n_omit_overlap_sum{0};  ///< all slices FLAG-512 → dropped at sum
+    std::size_t n_omit_sweep_edge{0};   ///< centred outside φ, FRACTIONCALC&lt;0.5
+    std::size_t n_overlap_flagged{0};   ///< slices written with FLAG bit 512
+    /// Compact omit ledger for matching reference (XDS) misses by XY+frame.
+    /// reason: 1=!ok, 2=few_bg, 3=minfrac, 4=overlap_sum, 5=sweep_edge
+    struct OmitEvent {
+        float xdet{0.f};
+        float ydet{0.f};
+        int batch{0};
+        std::uint8_t reason{0};
+    };
+    std::vector<OmitEvent> omit_events;
     refinement::PostRefinementResult postrefinement{};
     /// Geometry this call integrated with (positional refinement input).
     ScanRange scan{};

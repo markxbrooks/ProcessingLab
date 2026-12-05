@@ -170,13 +170,30 @@ std::vector<std::vector<crystal::MosflmReflection>> group_slices(
 
 std::vector<crystal::MosflmReflection> sum_partial_slices(
     std::vector<crystal::MosflmReflection> slices,
-    const PartialSummationSettings& settings
+    const PartialSummationSettings& settings,
+    std::size_t* n_dropped_no_core,
+    std::vector<crystal::MosflmReflection>* dropped_mains
 ) {
     std::vector<crystal::MosflmReflection> out;
+    std::size_t n_drop = 0;
     for (const auto& group : group_slices(std::move(slices), settings)) {
         if (has_core(group, settings)) {
             out.push_back(sum_group(group, settings));
+            continue;
         }
+        ++n_drop;
+        if (dropped_mains != nullptr && !group.empty()) {
+            const auto main = std::max_element(
+                group.begin(), group.end(),
+                [](const auto& a, const auto& b) {
+                    return a.fractioncalc < b.fractioncalc;
+                }
+            );
+            dropped_mains->push_back(*main);
+        }
+    }
+    if (n_dropped_no_core != nullptr) {
+        *n_dropped_no_core = n_drop;
     }
     std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
         return a.batch < b.batch;
