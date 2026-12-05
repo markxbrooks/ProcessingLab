@@ -268,6 +268,7 @@ set(MOSFLM_GEOMETRY_SOURCES
     src/diffraction/Profile3d.cpp
     src/diffraction/ProfileFitter.cpp
     src/diffraction/LpCorrection.cpp
+    src/diffraction/BatchScaling.cpp
     src/diffraction/DataQualityStats.cpp
     src/diffraction/SystematicAbsences.cpp
     src/refinement/PostRefinement.cpp
@@ -548,6 +549,12 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test_positional_refinement PRIVATE processinglab_geometry)
     add_test(NAME positional_refinement COMMAND test_positional_refinement)
+
+    add_executable(test_batch_scaling
+        tests/unit/test_batch_scaling.cpp
+    )
+    target_link_libraries(test_batch_scaling PRIVATE processinglab_geometry)
+    add_test(NAME batch_scaling COMMAND test_batch_scaling)
 
     add_executable(test_partial_summation
         tests/unit/test_partial_summation.cpp

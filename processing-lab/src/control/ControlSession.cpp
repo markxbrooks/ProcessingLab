@@ -1,6 +1,7 @@
 #include "mosflm/control/ControlSession.hpp"
 
 #include "mosflm/crystal/SpaceGroupInfo.hpp"
+#include "mosflm/diffraction/BatchScaling.hpp"
 #include "mosflm/diffraction/DataQualityStats.hpp"
 #include "mosflm/diffraction/SystematicAbsences.hpp"
 #include "mosflm/diffraction/Defpix.hpp"
@@ -720,6 +721,36 @@ void ControlSession::apply_keyword(
             throw std::invalid_argument("CONTROL AIR needs a coefficient");
         }
         state_.air_absorption_mm_inv = require_double(args[0], "AIR");
+        return;
+    }
+    if (key == "SCALE") {
+        // SCALE [ON|OFF] [lambda]: per-frame scale refinement in CORRECT.
+        // Distinct from PARTIALSCALE, which is the 1/FRACTIONCALC
+        // full-equivalent rescaling of individual partial slices.
+        std::size_t next = 0;
+        if (!args.empty()) {
+            const std::string w = upper(args[0]);
+            if (w == "ON" || w == "YES" || w == "1") {
+                state_.scale_batches = true;
+                next = 1;
+            } else if (w == "OFF" || w == "NO" || w == "0") {
+                state_.scale_batches = false;
+                next = 1;
+            } else {
+                state_.scale_batches = true;  // bare number: SCALE 2.0
+            }
+        } else {
+            state_.scale_batches = true;
+        }
+        if (args.size() > next) {
+            const double lam = require_double(args[next], "SCALE");
+            if (lam < 0.0) {
+                throw std::invalid_argument(
+                    "CONTROL SCALE: smoothness must be >= 0"
+                );
+            }
+            state_.scale_smoothness = lam;
+        }
         return;
     }
     if (key == "PARTIALSCALE" || key == "SCALEPARTIAL") {
@@ -2845,6 +2876,44 @@ ControlGoResult ControlSession::go(
             state_.cell.alpha_deg, state_.cell.beta_deg, state_.cell.gamma_deg);
         corrected_crystal.spacegroup = crystal::SpaceGroupInfo::find_by_number(
             state_.symmetry_number);
+        // Per-frame scale (CONTROL SCALE ON), after the space group is
+        // settled so mates are grouped under the right symmetry, and before
+        // the MTZ and the quality table so both see the same intensities.
+        if (state_.scale_batches) {
+            diffraction::BatchScalingSettings cfg;
+            cfg.smoothness_lambda = state_.scale_smoothness;
+            const auto scales = diffraction::refine_batch_scales(
+                corrected_crystal, state_.last_integrated_reflections, cfg
+            );
+            if (!scales.ok) {
+                std::cout << "\n BATCH SCALING: not applied (" << scales.reason
+                          << ")\n";
+            } else {
+                const std::size_t n_scaled = diffraction::apply_batch_scales(
+                    state_.last_integrated_reflections, scales
+                );
+                std::cout << "\n BATCH SCALING: " << scales.n_batches
+                          << " frames from " << scales.n_groups_used
+                          << " symmetry-mate groups ("
+                          << scales.n_obs_used << " observations)\n"
+                          << "   scale range " << scales.scale_min << " - "
+                          << scales.scale_max << ", mean |K-1| = "
+                          << scales.mean_abs_deviation << "\n"
+                          << "   weighted residual " << scales.initial_residual
+                          << " -> " << scales.final_residual << " in "
+                          << scales.n_iterations << " iterations"
+                          << (scales.converged ? "" : " (not converged)")
+                          << "\n   applied to " << n_scaled
+                          << " observations, smoothness lambda "
+                          << state_.scale_smoothness << "\n";
+                if (scales.n_batches_interpolated > 0) {
+                    std::cout << "   " << scales.n_batches_interpolated
+                              << " frames had no usable observation; their"
+                                 " scale came from the smoothness penalty\n";
+                }
+            }
+        }
+
         out.correction_mtz = output_path(state_, state_.correct_mtz);
         crystal::MtzAdapter::write_mosflm(
             out.correction_mtz, corrected_crystal,

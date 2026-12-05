@@ -418,7 +418,8 @@ GO
 | `PEAKHALF n` | Peak half-width (pixels); clamped to half `SEPARATION`. Without it the box is sized from the strong spots at the start of PROCESS. |
 | `APERTURE ON\|OFF` | Aperture correction (default ON): intensities are divided by the fraction of a spot's flux the measured peak box holds, measured on strong spots by distance from the rotation axis (spot tails along the rotation direction lengthen with it). The log's `APERTURE CORRECTION` line gives the fractions; 1.0 for compact spots (CCP4 insulin), about 0.5–0.7 on 76c1b. Not applied with `PEAKHALF`. |
 | `MINFRAC` | Drop reflections with `FRACTIONCALC` below this (default 0.5). |
-| `PARTIALSCALE ON\|OFF` | Scale `I`/`σ` by `1/FRACTIONCALC` (default ON). |
+| `PARTIALSCALE ON\|OFF` | Scale `I`/`σ` by `1/FRACTIONCALC` (default ON). Applies only to the non-rocking branch; in rocking mode, where slices are summed by `sum_partial_slices`, it has no effect. |
+| `SCALE ON\|OFF [λ]` | Refine one multiplicative scale per frame against symmetry mates in CORRECT, and apply it to `I`/`σ` before the corrected MTZ and the quality table. **Off by default**, because the written MTZ is unmerged with batch headers — i.e. shaped for Aimless to scale — so scaling here would double-scale that path. `λ` (default 1.0) is the roughness penalty on adjacent-frame scales; 0 fits each frame freely. Distinct from `PARTIALSCALE`. See [Per-frame scaling](#per-frame-scaling-in-correct). |
 | `POLARIZATION ρ` | LP polarisation fraction (default 0.98). |
 | `AIR c` | Air absorption (mm⁻¹). |
 | `AUTOSIGMA ON\|OFF` | Estimate mosaic / divergence from partials (default ON). |
@@ -475,6 +476,34 @@ Each applied update also reports how far it **moved** the predicted centroids
 (`moved … px`). That is a diagnostic, not a limit: a large correction from a
 poor starting geometry is legitimate, and what decides whether a fit is
 trustworthy is the residual it ends on, not the distance it travelled.
+
+### Per-frame scaling in CORRECT
+
+`SCALE ON` refines one multiplicative factor per frame over symmetry mates,
+on the model `I_observed = K_frame · I_true`, and divides `I`, `σ`, `IPR` and
+`SIGIPR` by it. σ moves with I, so a group's internal weights and every
+reflection's I/σ are unchanged — this corrects a systematic error, it does not
+reweight.
+
+The solve alternates two closed-form steps: each reflection's mean is the
+weighted mean of its mates given the scales, then each frame's scale solves its
+normal equation given the means. The overall scale is degenerate
+(`K → cK`, `Ī → Ī/c`), so the scales are normalised to mean 1. Adjacent frames
+are physically similar, so a free parameter per frame over-fits where
+completeness is low; `λ` penalises `Σ (K_i − K_{i+1})²` and is scaled
+internally by the mean per-frame weight, so its useful range does not depend on
+the data's absolute intensity scale.
+
+Only unflagged observations with finite `I`, `σ > 0` and `I/σ ≥ 1` in groups of
+at least two mates constrain the fit; systematic absences are excluded. Every
+frame present in the input is corrected, including those that constrained
+nothing — their scale comes from the smoothness penalty, i.e. their neighbours,
+and the count is reported. The log gives the fitted range, mean |K−1|, the
+weighted residual before and after, and the iteration count.
+
+It needs enough rotation to work: a scale that varies with φ cannot be
+separated from the data on a narrow wedge. It also cannot help the
+single-image case, where there are no cross-frame mates at all.
 
 ### Untrusted pixels (DEFPIX)
 

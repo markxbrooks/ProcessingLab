@@ -139,6 +139,13 @@ struct ControlState {
     double air_absorption_mm_inv{0.0001};
     /// Scale partials by ``1/FRACTIONCALC`` (CONTROL ``PARTIALSCALE``).
     bool scale_by_partiality{true};
+    /// Refine a per-frame scale over symmetry mates in CORRECT and apply it
+    /// before the MTZ and the quality table (CONTROL ``SCALE ON``). Off by
+    /// default: the written MTZ is unmerged with batch headers, i.e. shaped
+    /// for Aimless to scale, so scaling here would double-scale that path.
+    bool scale_batches{false};
+    /// Roughness penalty on adjacent-frame scales (CONTROL ``SCALE ON λ``).
+    double scale_smoothness{1.0};
     /// Auto-estimate MOSAIC / DIVERGENCE from strong-spot widths.
     bool auto_sigma_msd{true};
     /// Rocking-curve prediction + partials summation in PROCESS (``ROCKING``).
