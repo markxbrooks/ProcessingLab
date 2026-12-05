@@ -45,4 +45,4 @@ configure
 depcomp
 install-sh
 missing
-texinfo.tex
+texinfo.tex__pycache__/
