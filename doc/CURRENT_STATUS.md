@@ -48,9 +48,12 @@ Full 2400-frame sweep, same images, same space group (P4):
 Column 1 is the Oct 29 baseline at 2225 frames, where that run stopped;
 columns 2–4 are the full 2400. Two changes separate column 1 from column 3:
 §4 Phase 1 (the refinement fix, 57.7% → 31.6% matched at 2225 frames) and
-§4 Phase 2 Stage 1 (the per-frame scale, 31.6% → 23.9%). Only the decay,
-absorption and outlier-rejection terms now stand between column 3 and a fair
-comparison with XDS; I/σ is already within 13% of it.
+§4 Phase 2 Stage 1 (the per-frame scale, 31.6% → 23.9%). Of the terms that
+were expected to stand between column 3 and a fair comparison with XDS, decay
+is now **measured at 0.23 Å², i.e. absent**, and the absorption surface is
+**ruled out** (the within-frame term it would model is 0.3% — see
+`doc/PHASE2_SCALING.md` Stage 3). What remains is outlier rejection and the
+integration model. I/σ is already within 13% of XDS.
 
 That comparison is not like-for-like — XDS's column is post-correction — and
 the report says so. But the gap survives a fair comparison. Frames 154–460
@@ -124,8 +127,13 @@ to within the precision of this kind of estimate.
 **`CORRECT` now applies a per-frame scale** (`CONTROL SCALE ON`, Phase 2
 Stage 1, added 2026-12-04). It was previously true that CORRECT corrected
 nothing: it did systematic-absence analysis, picked a space group, wrote an
-MTZ and reprinted the same unscaled table. There is still **no decay/B-factor,
-no absorption or modulation surface, and no outlier rejection** — Stages 2–4.
+MTZ and reprinted the same unscaled table. There is still **no decay/B-factor
+and no outlier rejection**; a decay term was built and measured at 0.23 Å²
+(absent in this data, so it ships off), and the absorption/modulation surface
+was sized and ruled out. Note the per-frame scale already absorbs the
+φ-dependent absorption described just above — that is why its mean |K−1| of
+0.187 matches XDS's 0.191. What a surface would add is only the *within-frame*
+part, and that measures 0.3%.
 XDS puts the per-frame SCALE in INTEGRATE and the rest in CORRECT (DECAY,
 ABSORP, MODPIX).
 
@@ -479,12 +487,17 @@ truncated spots outright. §5's ranking below is corrected accordingly.
    symmetry mates, iterated alongside the standard profile, exactly as XDS
    INTEGRATE does. Initialise from the running mean of strong reflections per
    frame. This alone addresses the 19% mean absolute scale deviation.
-2. **Smooth decay term** (a B-factor against accumulated dose) and a
-   **low-order spherical-harmonic absorption surface** in (φ, detector
-   azimuth). The 180° periodicity in XDS's SCALE column says the absorption
-   term is the big one for this crystal, so do it second but do not skip it.
+2. ~~**Smooth decay term** and a **low-order spherical-harmonic absorption
+   surface** in (φ, detector azimuth).~~ **Both built-or-sized and both
+   negative, 2026-12-04.** Decay refines to 0.23 Å² with no shell moving more
+   than 0.02 points. The absorption surface is ruled out: the 180° modulation
+   in XDS's SCALE column is a function of φ, and a per-frame scalar already
+   absorbs it in full, so a surface can only add the within-frame part, which
+   measures 0.3%. The prediction that "the absorption term is the big one for
+   this crystal" was right about the *physics* and wrong about the *remedy* —
+   it is big, and Stage 1 already took it.
 3. **Outlier rejection** on symmetry mates once a scale exists — it is
-   meaningless before.
+   meaningless before. Now the leading remaining candidate.
 4. While here, add the **partiality unit test** flagged in §3.8: integrate a
    synthetic reflection spanning 1, 2 and 3 frames and assert the summed
    intensity is the same in all three cases. This is a 30-line test that
@@ -582,7 +595,10 @@ scaled statistics stop depending on Aimless's SDCORRECTION to rescue them.
 | --- | --- | --- |
 | ~~Sweep refinement applied with 6 px residual~~ **fixed** | 1 ✓ | **measured: R-meas 57.7% → 31.4% at 2225 frames**; was the dominant cause |
 | ~~No per-frame scale~~ **done, Stage 1** | 2 ✓ | **measured: R-meas 31.6% → 23.9%** full sweep; mean \|K−1\| 0.187 vs XDS's 0.191 |
-| No decay / absorption / outlier rejection | 2 | the rest of the scale model (Stages 2–4); 9.99 Å still 17.9% against a 8.7% wedge floor |
+| ~~No decay~~ **measured, absent** | 2 ✓ | B = 0.23 Å² over the full sweep; no shell moves >0.02 points. Ships off |
+| ~~No absorption surface~~ **ruled out** | 2 ✓ | within-frame term is 0.3% (k=1 harmonic); the φ-dependent part is already in K_i |
+| Rotation-axis (Lorentz/cusp) residual | 3 | **measured: 1.46% of obs carry 3.4× the scatter**; worth 0.8 points overall and 6.8 in the 9.98 Å shell |
+| No outlier rejection | 4 | now the leading unexplained term: ~8 of the 9.1-point gap to XDS |
 | Peak box sized from the wrong σ; 1D aperture correction | 3 | up to 24% position-dependent flux loss |
 | Reflecting range ~2.5× too wide; SIGMAB = 0 | 3 | 2.2× excess predictions, wrong partialities |
 | σ from counting statistics only | 4 | R_exp unusable; Chi² = 75 at 9 Å |

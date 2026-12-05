@@ -296,22 +296,158 @@ no monotone decline underneath it. XDS sees no decay here either.
 
 **Consequence: keep `DECAY` off, and the remaining headroom is not in Stage
 2.** The 9.98 Å shell still sits at 17.9% against the 8.7% wedge floor, and
-that gap is now unexplained by either the per-frame scale or dose. It is
-either the absorption surface (Stage 3) or the integration model (Phase 3).
-Given that a per-frame scalar already absorbs anything that varies with φ
-alone, Stage 3's remaining job is specifically the *within-frame*,
-detector-position-dependent part — which is a much narrower claim than the
-original scope made for it, and worth sizing before building.
+that gap is now unexplained by either the per-frame scale or dose. Since a
+per-frame scalar already absorbs anything varying with φ alone, what is left
+can only be the *within-frame*, detector-position-dependent residual — so I
+sized that before building anything. **It turned out not to be absorption at
+all**: see the Stage 3 entry below. Most of the 9.98 Å gap is the
+rotation-axis cusp, and it is an integration-model problem (Phase 3).
 
-**Stage 3 — absorption surface.** Order-4 harmonics in (φ, ψ). Expect this to
-be fiddly because of the P4 confounding in §4.
-*Checkpoint:* within-frame residual spread falls. If Stage 1 already reached
-the wedge floor, this may not be worth finishing — decide on the numbers.
+**Stage 3 — absorption surface — SIZED 2026-12-04. RULED OUT, AND
+RE-SCOPED.** Order-4 harmonics in (φ, ψ) are not worth building. The
+within-frame residual is real and sizeable, but it is a **rotation-axis
+(Lorentz / cusp) artefact, not absorption** — and it is excess *variance*,
+not a bias a smooth surface could remove.
 
-**Stage 4 — outlier rejection.** Meaningless before a scale exists, which is
-why it is last. Reject on normalised deviation from the group mean, and
-report counts; a rejection pass that quietly discards 5% of the data can
-manufacture a good R-factor.
+*Method.* `absorb_probe2.cpp` and `cusp_size.cpp` (scratchpad), both driving
+the production `refine_batch_scales` / `apply_batch_scales` /
+`compute_data_quality` at λ = 25 on the full 2400-frame `correct.mtz`. Apply
+the Stage 1 per-frame scale, form each observation's ratio to its
+symmetry-mate mean (groups ≥ 2, I/σ ≥ 10 → 80,988 observations), then bin by
+detector azimuth ψ and radius. Beam centre **(2214.816, 2306.099) px** —
+XDET/YDET are in *pixels*; the first run used the mm values from the CONTROL
+script and put every spot in one quadrant, which is why its "1.8%
+peak-to-peak" is void.
+
+*Crystal anisotropy cannot appear in this statistic at all.* It measures
+scatter **within** a symmetry-mate group, and an anisotropic B tensor in P4
+must have the form `diag(B11, B11, B33)` — identical for all four mates, so
+it cancels exactly. Whatever this residual is, it is fixed in the
+**laboratory** frame.
+
+Four tests, all agreeing:
+
+| Test | Absorption predicts | Measured |
+|---|---|---|
+| k = 1 azimuthal harmonic (path length) | the *leading* term | **0.3% p-p** — nothing |
+| k = 2 azimuthal harmonic | minor | **6.9% p-p**, phase −81.1° (max at ψ ≈ 99°) |
+| signature across φ wedges | must change (crystal frame) | **identical**: p-p 8.5 / 7.8 / 9.6 / 7.5% over four 90° wedges |
+| growth with 2θ | — | matches `\|sin ψ\|`, not polarization |
+
+**The harmonic spectrum is purely even, which is the tell.** Measured
+amplitudes: k=1 **0.3%**, k=2 **6.9%**, k=3 **0.1%**, k=4 **2.9%**. The odd
+harmonics vanish and the even ones do not. Any function of `|sin ψ|` is even
+in ψ and π-periodic, so it can *only* have even harmonics — and its expansion
+`|sin ψ| = 2/π − (4/π)Σ cos(2kψ)/(4k²−1)` puts k=4 at a fifth of k=2, the
+same order as the observed 0.0145/0.0345 = 0.42 (not exact, because the
+residual is monotonic in `|sin ψ|` but saturating rather than proportional).
+Absorption, by contrast, is dominated by the *odd* k=1 path-length term. A
+spectrum with nothing at k=1 or k=3 and everything at k=2 and k=4 is not an
+absorption spectrum.
+
+Polarization is excluded on magnitude and shape. A *fully uncorrected*
+`ρ sin²2θ/(1+cos²2θ)` term would give 3.0 / 10.6 / 21.8% p-p in the three
+populated radial bins (2θ ≈ 10.1 / 18.7 / 26.6°); observed is 8.3 / 6.8 /
+11.8%, i.e. obs/pol = **2.73 / 0.64 / 0.54**. It is not a constant ≈ 1, and
+at 2θ = 10° the residual is 2.7× larger than polarization can physically
+produce — and polarization must vanish as 2θ → 0, which this does not. The
+production path is in any case correct here: `apply_lp = false`,
+`rotation_lp = true`, and `rotation_lp_correction` divides by P, whose values
+I checked against the standard Kabsch form (0.755 / 0.995 at 2θ = 30°
+horizontal / vertical, versus 0.7525 / 0.9975).
+
+What it *is*: for a rotation about x with `s0 ∥ z`,
+`1/L = |m·(s1×s0)| = sin 2θ·|sin ψ|`, so ψ is measured from the rotation
+axis and L diverges as `|sin ψ| → 0`. The residual is **monotonic in
+`|sin ψ|`**:
+
+| `\|sin ψ\|` | 0–.12 | .12–.25 | .25–.38 | .38–.50 | .50–.62 | .62–.75 | .75–.88 | .88–1 |
+|---|---|---|---|---|---|---|---|---|
+| mean I/Ī | **0.872** | 0.971 | 0.976 | 0.979 | 0.987 | 0.997 | 1.006 | 1.019 |
+| s.d. | **0.278** | 0.111 | 0.080 | 0.075 | 0.081 | 0.084 | 0.083 | 0.084 |
+| n | 1134 | 4191 | 5874 | 6782 | 8309 | 10147 | 12926 | 31625 |
+
+The apparent "2-fold azimuthal" pattern is just `|sin ψ|` re-expressed in
+Fourier terms — hence the k = 2 phase putting the maximum at ψ ≈ 99°, where
+`|sin ψ| = 1`, as it must. Near the axis reflections cross the Ewald sphere
+tangentially, are broad in φ and heavily partial: the cusp. Note the s.d.
+column — **3.4× the scatter** of the bulk, not just a 13% mean deficit.
+`min_inverse_lorentz` is *not* the culprit: at 1e-3 it only binds within
+~0.5° of the axis, far too narrow for an 8% effect across a 30° bin.
+
+*What correcting it is worth* (baseline is λ = 25, so R-meas 23.74%, against
+the §2 headline 23.9% at the shipped λ = 1):
+
+| Treatment | R-meas | I/σ | CC½ | 9.98 Å shell R-meas |
+|---|---|---|---|---|
+| baseline (Stage 1 only) | 23.74% | 7.00 | 99.21% | 17.91% |
+| + smooth C(`\|sin ψ\|`), 20 bins | 23.46% | 7.00 | 99.21% | 17.94% |
+| drop `\|sin ψ\|` < 0.10 (0.27% of obs) | 23.25% | 6.97 | 99.23% | 16.06% |
+| drop `\|sin ψ\|` < 0.15 (0.75%) | 23.02% | 6.91 | 99.22% | 14.62% |
+| drop `\|sin ψ\|` < 0.20 (1.46%) | **22.93%** | 6.83 | 99.28% | **11.16%** |
+| drop `\|sin ψ\|` < 0.30 (3.53%) | 22.96% | 6.61 | 99.29% | 10.18% |
+
+The smooth correction was fitted on half the observations and evaluated on
+the other half, so its gain is not in-sample: half B alone goes 23.23% →
+22.97%, the same −0.26 points it gains overall. It is honest and it is
+**small**.
+
+**The key result is that rejection beats correction by 3×** (−0.81 vs −0.28
+points), and by 6.75 points in the lowest shell. That is diagnostic: a
+multiplicative correction can only fix the *mean* of a bin, and the cusp
+bin's problem is its *variance* (s.d. 0.278 vs 0.084). These observations are
+not systematically mis-scaled; they are individually unreliable. No
+absorption surface, and no `|sin ψ|` surface either, can fix that.
+
+The 9.98 Å shell result is not a count artefact: the 0.20 cut leaves all 278
+unique reflections and 3162 of 3234 compared pairs — it removes **72
+observations, 2.2%**, and takes 6.75 points off that shell's R-meas. A small,
+geometrically-selected handful of observations carries most of the
+disagreement in the shell where §4's gap was unexplained. The cut is on a
+*geometric* criterion fixed in advance, not on each observation's own
+residual, so it is not the circular test that rejecting-by-residual would be.
+
+**Consequences.**
+
+1. **Drop Stage 3 as scoped.** An absorption surface cannot earn its keep on
+   this dataset: the term it would model is 0.3%. This does **not** contradict
+   §3.2 of `CURRENT_STATUS.md`, which reads the 180° period in XDS's SCALE
+   column as an absorption signature — that reading stands. Absorption is
+   real and large here, but it is a function of **φ**, and a per-frame scalar
+   absorbs a φ-dependent modulation *in full*. That is why Stage 1's mean
+   |K−1| of 0.187 lands within 2% of XDS's 0.191. Stage 1 already took the
+   absorption; a surface could only add what is left over *within* a frame,
+   and that is the 0.3%.
+2. **The real item is the cusp**, and it belongs in Phase 3 (integration
+   model), not Phase 2 (scaling) — the fix is partiality / rocking-curve
+   handling near the rotation axis, or σ inflation so those observations are
+   down-weighted rather than discarded. Rejection is the cheap stand-in and
+   is worth ~0.8 points overall, but it costs I/σ (7.00 → 6.83) and is
+   throwing data away rather than measuring it properly.
+3. **The gap to XDS is still mostly unexplained.** 23.74% vs 14.6% is 9.1
+   points; per-frame scale is done, decay measured at ~0, absorption ruled
+   out, cusp sized at ~0.8. Roughly 8 points remain, and the leading
+   candidate is now what §3.2 lists as still missing: **outlier rejection**
+   (XDS has it, PL has none) plus the integration model itself.
+
+*Latent trap found while checking this, not a bug in the measured path:*
+`lp_factor` returns `L·P` and `apply_lp_inplace` **multiplies** by it, so
+that path multiplies by P where it should divide — doubling the polarization
+error instead of removing it. It is switched off in PROCESS
+(`integration.apply_lp = false`) and reachable only via the still-image /
+C-API path, so no measurement here is affected. Worth fixing or documenting
+before anyone enables `apply_lp`.
+
+**Stage 4 — outlier rejection — now the leading candidate, not the
+afterthought.** It was scheduled last because it is meaningless before a
+scale exists. A scale now exists, Stages 2 and 3 both came back negative, and
+~8 of the 9.1-point gap to XDS is unaccounted for — with outlier rejection
+the main thing §3.2 still lists as missing. Reject on normalised deviation
+from the group mean, and report counts; a rejection pass that quietly
+discards 5% of the data can manufacture a good R-factor. The Stage 3 sizing
+is a warning here: a geometric cut of 1.46% of observations buys 0.81 points,
+so it is easy to buy R-meas with data loss and call it a fix. Report I/σ and
+CC½ alongside, every time.
 
 **Stage 0 — the partiality test — DONE 2026-12-04. §3.8 is ruled out.**
 The suspected 2× double-count cannot occur: the 1/FRACTIONCALC scaling at
@@ -361,6 +497,13 @@ overall figure cannot beat the wedge floor by scaling alone.
 
 `CURRENT_STATUS.md` says "weeks". Stage 0 is an afternoon. Stage 1 is the
 bulk of the value and is days, not weeks, because the grouping, ASU reduction
-and per-image traversal already exist and are tested. Stages 2–4 are where
-"weeks" is earned, and Stage 3 may prove not worth finishing. Recommend
-committing to Stage 0 + Stage 1 and re-deciding on measured numbers.
+and per-image traversal already exist and are tested.
+
+Measured outcome: Stage 0 an afternoon, Stage 1 days and worth −7.7 points,
+Stage 2 a day and worth nothing (a trustworthy negative), Stage 3 **sized in
+an afternoon and not built** — which is the cheapest possible outcome for it
+and the reason sizing came first. Phase 2 is therefore essentially complete
+at −7.7 points of the 9.1-point gap's first tranche, well short of the
+"weeks" estimate. The remaining work is Stage 4 (outlier rejection) and
+Phase 3 (integration model, including the cusp), and the honest position is
+that **scaling has given what it is going to give** on this dataset.
