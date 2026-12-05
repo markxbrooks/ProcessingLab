@@ -72,7 +72,11 @@ OutlierRejectionResult reject_symmetry_outliers(
         m.index = i;
         m.intensity = static_cast<double>(row.intensity);
         m.sigma = sig;
-        m.weight = 1.0 / (sig * sig);
+        // Equal weight for the LOO mean. Inverse-variance (1/σ²) lets a
+        // pathologically small σ — I ≈ 0 with σ ≈ 0.03 from a beamstop
+        // shadow — dominate the mean, so the strong mates look like the
+        // outliers and get flagged instead (COMPARISON_PLAN Stage 2).
+        m.weight = 1.0;
         groups[Miller{h, k, l}].push_back(m);
     }
 
@@ -151,15 +155,20 @@ OutlierRejectionResult reject_symmetry_outliers(
                 if (!std::isfinite(mean_loo)) {
                     continue;
                 }
-                // The deviation is measured against a *mean*, which carries
-                // its own variance: Var(I_j - Ibar_loo) = sigma_j^2 + 1/w_loo
-                // for inverse-variance weights. Dividing by sigma_j alone
-                // inflates z by sqrt(n/(n-1)) -- 1.22x at n=3, 1.04x at
-                // n=12 -- so a nominal 3.0 cut would really be 2.45 on a
-                // triplet and 2.87 on a twelve-fold, i.e. a multiplicity-
-                // dependent threshold.
+                // Equal-weight mean: Var(Ī_loo) = Σ_{k≠j} σ_k² / n_loo².
+                // (Inverse-variance would be 1/Σ w_k, but see the weight
+                // assignment above.)
+                const double n_loo = w_loo;
+                double sum_var_loo = 0.0;
+                for (std::size_t k = 0; k < members.size(); ++k) {
+                    if (!alive[k] || k == j) {
+                        continue;
+                    }
+                    sum_var_loo += members[k].sigma * members[k].sigma;
+                }
                 const double var_j = members[j].sigma * members[j].sigma;
-                const double var_loo_mean = 1.0 / w_loo;
+                const double var_loo_mean =
+                    sum_var_loo / (n_loo * n_loo);
                 const double denom = std::sqrt(var_j + var_loo_mean);
                 if (!(denom > 0.0)) {
                     continue;

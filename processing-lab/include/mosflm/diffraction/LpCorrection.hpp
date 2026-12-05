@@ -35,8 +35,21 @@ namespace mosflm::diffraction {
     double polarization_fraction = 0.0
 );
 
+/// Minimum σ after an LP correction (matches the pre-LP variance floor of
+/// 1.0 used by the summation / box integrators). Applying the floor only
+/// before multiplying by ``1/(L·P)`` lets near-beam spots undo it.
+inline constexpr double kPostLpSigmaFloor = 1.0;
+
+/// Clamp ``sigma`` to at least :data:`kPostLpSigmaFloor` after LP.
+inline void floor_sigma_post_lp(double& sigma) {
+    if (!(sigma >= kPostLpSigmaFloor)) {
+        sigma = kPostLpSigmaFloor;
+    }
+}
+
 /// Still-image LP *correction*: multiply ``intensity`` / ``sigma`` by
-/// ``1 / lp_factor`` (same direction as :func:`rotation_lp_correction`).
+/// ``1 / lp_factor`` (same direction as :func:`rotation_lp_correction`),
+/// then floor ``sigma`` at :data:`kPostLpSigmaFloor`.
 void apply_lp_inplace(
     const DetectorGeometry& detector,
     double x_mm,

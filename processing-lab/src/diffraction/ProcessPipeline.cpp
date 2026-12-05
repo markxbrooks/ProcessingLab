@@ -791,6 +791,14 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
             row.sigma = static_cast<float>(row.sigma * corr);
             row.ipr = static_cast<float>(row.ipr * corr);
             row.sigipr = static_cast<float>(row.sigipr * corr);
+            // Intensity-unit floor after LP (raw counts were floored before
+            // corr; without this, tiny 1/L undoes that floor near the axis).
+            if (!(row.sigma >= static_cast<float>(kPostLpSigmaFloor))) {
+                row.sigma = static_cast<float>(kPostLpSigmaFloor);
+            }
+            if (!(row.sigipr >= static_cast<float>(kPostLpSigmaFloor))) {
+                row.sigipr = static_cast<float>(kPostLpSigmaFloor);
+            }
             // LP column = factor the raw intensity was divided by (L·P).
             row.lp = static_cast<float>(1.0 / corr);
         } else {

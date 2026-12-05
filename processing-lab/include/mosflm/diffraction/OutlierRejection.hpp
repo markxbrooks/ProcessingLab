@@ -22,12 +22,15 @@ constexpr int kIbadSymmetryOutlier = 4;
 /// Controls for :func:`reject_symmetry_outliers`.
 struct OutlierRejectionSettings {
     /// Reject when the leave-one-out normalised deviation
-    /// ``|I − Ī_loo| / √(σ² + 1/w_loo)`` exceeds this. XDS-like 3.
+    /// ``|I − Ī_loo| / √(σ_j² + Var(Ī_loo))`` exceeds this. XDS-like 3.
     ///
-    /// The ``1/w_loo`` term is the variance of the leave-one-out mean itself
-    /// (``w = 1/σ²``, so ``1/w_loo = 1/Σ_{k≠j} w_k``). Without it the cut is
-    /// multiplicity-dependent: dividing by ``σ`` alone inflates the score by
-    /// ``√(n/(n−1))``, turning a nominal 3.0 into 2.45 on a triplet.
+    /// ``Ī_loo`` is the equal-weight mean of the other mates;
+    /// ``Var(Ī_loo) = Σ_{k≠j} σ_k² / n_loo²``. Inverse-variance weights
+    /// look attractive but a pathologically small σ (beamstop I ≈ 0 with
+    /// σ ≈ 0.03) then dominates the mean and the strong mates get flagged
+    /// instead. Without the mean-variance term the cut is
+    /// multiplicity-dependent: dividing by ``σ`` alone inflates the score
+    /// by ``√(n/(n−1))``, turning a nominal 3.0 into 2.45 on a triplet.
     double z_cut{3.0};
     /// Groups smaller than this are left alone (leave-one-out needs ≥2 mates
     /// remaining, so the group must have had ≥3 before the cut).
@@ -71,9 +74,10 @@ struct OutlierRejectionResult {
 /// Flag symmetry-mate outliers in place.
 ///
 /// For each ASU group with at least ``min_group_size`` good observations,
-/// iteratively reject the worst leave-one-out ``|I − Ī_loo| / √(σ² + 1/w_loo)``
-/// above ``z_cut`` (recomputing the mean after each rejection). A single-pass
-/// LOO would flag good mates once a gross outlier pulls every other mean.
+/// iteratively reject the worst leave-one-out
+/// ``|I − Ī_loo| / √(σ_j² + Var(Ī_loo))`` above ``z_cut`` (recomputing the
+/// equal-weight mean after each rejection). A single-pass LOO would flag
+/// good mates once a gross outlier pulls every other mean.
 /// Groups of exactly 2, which leave-one-out cannot reach, are screened by the
 /// symmetric test described on ``screen_pairs`` and flagged as a unit.
 /// Sets ``flag |= kIbadSymmetryOutlier``. Intensities and σ are unchanged.

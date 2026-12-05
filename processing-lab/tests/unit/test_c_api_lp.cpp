@@ -54,5 +54,24 @@ int main() {
     CHECK_CLOSE(intensity, 100.0 / factor, 1e-9);
     CHECK_CLOSE(sigma, 10.0 / factor, 1e-9);
 
+    // Near-beam synthetic: without a post-LP floor, σ would fall far below
+    // the raw-count floor of 1.0 once multiplied by 1/(L·P).
+    {
+        double i_near = 0.0;
+        double s_near = 1.0;  // pre-LP variance floor
+        const double lp_near = mosflm::diffraction::lp_factor(g, 0.5, 0.0);
+        CHECK(lp_near > 10.0);
+        mosflm::diffraction::apply_lp_inplace(g, 0.5, 0.0, i_near, s_near);
+        CHECK(s_near >= mosflm::diffraction::kPostLpSigmaFloor);
+        // Unfloored would be 1/lp_near ≪ 1.
+        CHECK(1.0 / lp_near < 0.5 * mosflm::diffraction::kPostLpSigmaFloor);
+    }
+
+    // Still-image Lorentz is capped like rotation min_inverse_lorentz.
+    {
+        const double lp_cap = mosflm::diffraction::lp_factor(g, 0.01, 0.0);
+        CHECK(lp_cap <= 1.0 / 1e-3 + 1e-6);
+    }
+
     return mosflm_test::finish("c_api_lp");
 }

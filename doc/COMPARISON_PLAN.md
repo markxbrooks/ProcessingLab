@@ -582,14 +582,41 @@ baseline recipe:
 The merge gate and the REFMAC shell gate both clear. Rfree does not move
 (noise); this stage was never going to close the DIALS gap by itself.
 
-**4. Fix.** `analyze_systematic_absences` now runs the twofold test whenever
-the metric is tetragonal, and suggests SG 92 when the twofold CCs pass.
-Axial screw periods still raise confidence when they match 2₁/2₁/4₁, but
-they no longer gate the suggestion. On this data the ungated twofold CCs
-are 0.996 on 62,478 pairs — the suggestion was never in doubt, only
-blocked. Re-run and gate check follow once the binary is rebuilt.
+**4. Fix (two levers).**
 
-**5. Why PL emits those observations at all** — the question item 2 leaves
+1. **`analyze_systematic_absences`** now runs the twofold test whenever the
+   metric is tetragonal, and suggests SG 92 when the twofold CCs pass.
+   Axial screw periods still raise confidence when they match 2₁/2₁/4₁, but
+   they no longer gate the suggestion. On this data the ungated twofold CCs
+   are 0.996 on 62,478 pairs — the suggestion was never in doubt, only
+   blocked. Re-run `pl_laue`: CORRECT applies P4₁2₁2, OUTLIER rejects
+   11,505 (was 9,591), Aimless low-shell R-meas / CC½ **4.9% / 1.000**.
+2. **But that alone made REFMAC's 8.45 Å shell worse (0.28 against the
+   gate of 0.25).** Inverse-variance LOO let the tiny-σ zeros dominate the
+   group mean, so the strong mates were flagged and the zeros kept — 61
+   extreme zeros remained, all still in all-weak P4₁2₁2 groups because
+   their strong partners had been rejected. **`reject_symmetry_outliers`**
+   now uses an equal-weight LOO mean
+   (`Var(Ī_loo) = Σ_{k≠j} σ_k² / n_loo²`). A unit test pins the poison
+   case: eight I = 180, σ = 4 plus two I ≈ 0, σ = 0.03 → zeros flagged,
+   strong kept.
+
+Re-run with both levers: `pl_laue2`.
+
+**5. Gate check on `pl_laue2`.**
+
+| | Low-shell R-meas / CC½ | REFMAC R at 8.45 Å | Rfree mean 1.50 / 1.30 |
+| --- | --- | --- | --- |
+| baseline (`pl`) | 8.2% / 0.970 | 0.27 | 0.1865 / 0.2021 |
+| `pl_laue` (Laue only) | 4.9% / 1.000 | 0.28 | 0.1858 / 0.2019 |
+| `pl_laue2` (Laue + equal-weight LOO) | **4.8% / 1.000** | **0.24** | 0.1848 / 0.2013 |
+| Stage 2 gate | ≤ 5.5% / ≥ 0.998 | ≤ 0.25 | — |
+
+All three Stage 2 gates pass. Extreme zeros left unflagged: 13 (was 78).
+OUTLIER rejected 15,412. Rfree moves by about one Stage 0 sd; the DIALS
+gap at 1.30 Å (0.2013 vs 0.1905) remains, so Stage 3 leads next.
+
+**6. Why PL emits those observations at all** — the question item 2 leaves
 open when it notes that XDS and DIALS "do not emit these I ≈ 0, tiny-σ
 observations in the first place".
 
@@ -627,7 +654,25 @@ variance **after** the LP correction rather than before stops them being
 is the one that generalises: any sweep with a reflection near the beam
 centre hits it, whatever the Laue group and whatever OUTLIER can see.
 
-**6. It is rejection, not CORRECT's scale curve.** Decomposing variant B's
+**6b. Emission fix (`pl_lpfloor`).** PROCESS uses `rotation_lp_correction`
+(not still-image `apply_lp_inplace`), but the same undoing applies: the
+raw-count variance floor of 1.0 is multiplied by a small `1/L` near the
+rotation axis. Fix: floor σ at `kPostLpSigmaFloor = 1.0` **after** LP in
+`ProcessPipeline` / `Profile3d` / `apply_lp_inplace`, and cap still-image
+Lorentz at the same `1e-3` inverse floor the rotation path already uses.
+Unit test: near-beam synthetic cannot fall below the floor.
+
+| | Low-shell R-meas / CC½ | REFMAC R at 8.45 Å | Rfree mean 1.50 / 1.30 | unflagged σ&lt;0.2 / extreme zeros |
+| --- | --- | --- | --- | --- |
+| `pl_laue2` | 4.8% / 1.000 | 0.24 | 0.1848 / 0.2013 | 180 / 13 |
+| `pl_lpfloor` | **5.0% / 1.000** | **0.23** | **0.1797 / 0.1951** | **0 / 0** |
+| Stage 2 gate | ≤ 5.5% / ≥ 0.998 | ≤ 0.25 | — | — |
+
+Gates still hold. σ≪0.2 rows are gone. Rfree moves by several Stage 0 sd
+beyond `pl_laue2` (paired Δ ≈ 0.005–0.006); OUTLIER rejects 4,492 against
+15,412 because the poison zeros are no longer emitted.
+
+**7. It is rejection, not CORRECT's scale curve.** Decomposing variant B's
 advantage, all at the 1.50 Å cutoff
 (`$S/notes/stage2_scalemodel/`):
 
@@ -662,7 +707,7 @@ period, and it does not matter.
 > baseline in every column*, which is almost never what a real negative
 > result looks like.
 
-**7. What Stage 2 is worth, measured paired.** Three ways of removing these
+**8. What Stage 2 is worth, measured paired.** Three ways of removing these
 observations, each against the baseline on the same four free sets:
 
 | | lowest shell R-meas / CC½ | ΔRfree 1.50 Å | ΔRfree 1.30 Å |
@@ -705,6 +750,29 @@ PL records 6% fewer observations than DIALS or XDS in every shell.
 
 **Gate:** PL / DIALS observation ratio at least 0.98 in every shell to
 1.5 Å, with no shell's R-meas worse than before.
+
+#### Stage 3 progress (2026-12-05) — classification started
+
+Matching XDS `XDS_ASCII.HKL` to `pl_laue2/correct.mtz` by detector
+position and frame (ASU-key matching fails across programs because the
+representative mate differs). Of 1,499,349 XDS observations, **114,185
+(7.6%)** have no PL neighbour within ±2 px and ±2 frames — consistent
+with the unmerged count ratio 0.93.
+
+| Class | Count | Share of misses |
+| --- | --- | --- |
+| other (not yet sub-classified) | 107,228 | 93.9% |
+| detector edge (≤8 px) | 5,392 | 4.7% |
+| module gap (≤5 px) | 1,136 | 1.0% |
+| sweep ends (frames 1–5 or 2395–2400) | 460 | 0.4% |
+| spindle line | 24 | 0.0% |
+
+The geometric classes are small. The deficit is mostly in `other`, and it
+grows with angle (1,374 beyond 6 Å, 44,715 in 2–1.5 Å, 35,738 beyond
+1.5 Å). Next: split `other` into spatial overlap, `MINFRAC`, and too-few
+background using PL's prediction/omission counters — then recover the
+largest of those, one class per run. Notes:
+`$S/notes/stage3_missing/`.
 
 ### 2.6 Stage 4: a profile estimate good enough to combine
 

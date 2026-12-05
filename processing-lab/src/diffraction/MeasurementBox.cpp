@@ -1117,6 +1117,7 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
                     static_cast<double>(r.npix_bg)) *
                        gain * std::fabs(bg_under_peak / std::max(n_peak, 1))
                  : 0.0);
+        // Pre-LP floor in raw counts; apply_lp_inplace re-floors σ after LP.
         r.sigma = std::sqrt(std::max(var, 1.0));
         if (cw > 0.0 && r.intensity >= 3.0 * r.sigma) {
             // Re-centre the peak window on the centroid (≤3 passes, within

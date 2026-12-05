@@ -664,6 +664,12 @@ crystal::MosflmReflection profile3d_to_mosflm(
         row.sigma = static_cast<float>(row.sigma * corr);
         row.ipr = static_cast<float>(row.ipr * corr);
         row.sigipr = static_cast<float>(row.sigipr * corr);
+        if (!(row.sigma >= static_cast<float>(kPostLpSigmaFloor))) {
+            row.sigma = static_cast<float>(kPostLpSigmaFloor);
+        }
+        if (!(row.sigipr >= static_cast<float>(kPostLpSigmaFloor))) {
+            row.sigipr = static_cast<float>(kPostLpSigmaFloor);
+        }
         row.lp = static_cast<float>(1.0 / corr);
     } else {
         row.lp = static_cast<float>(lp_factor(

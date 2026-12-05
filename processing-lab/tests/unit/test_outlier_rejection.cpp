@@ -119,12 +119,11 @@ int main() {
 
     // The z-score must account for the variance of the leave-one-out MEAN,
     // not just the observation's own sigma. A triplet of sigma = 10 with one
-    // mate 33 above its two companions:
+    // mate 33 above its two companions (equal weights, all σ equal so
+    // Var(Ī_loo) = σ²/n_loo = 50):
     //
     //   sigma-only   : 33 / 10                     = 3.30  -> would reject
-    //   correct      : 33 / sqrt(100 + 1/w_loo)
-    //                  w_loo = 1/100 + 1/100 = 0.02, so 1/w_loo = 50
-    //                  33 / sqrt(150)              = 2.69  -> must keep
+    //   correct      : 33 / sqrt(100 + 50)          = 2.69  -> must keep
     //
     // Without the mean's variance the nominal 3.0 cut is really 2.45 on a
     // triplet, so the threshold would depend on multiplicity.
@@ -235,6 +234,29 @@ int main() {
         CHECK(res.n_groups_pairs == 0u);
         CHECK(res.n_rejected_pairs == 0u);
         CHECK(res.n_rejected == 1u);
+    }
+
+    // Tiny-σ beamstop zeros must not poison the mean and flag the strong
+    // mates. Inverse-variance weighting did that on thaumatin once OUTLIER
+    // ran in P4₁2₁2: two I ≈ 0, σ ≈ 0.03 observations dominated Ī, and the
+    // I ≈ 180 mates were rejected instead. Equal-weight LOO rejects the
+    // zeros and keeps the strong ones.
+    {
+        std::vector<MosflmReflection> rows;
+        for (int b = 1; b <= 8; ++b)
+            rows.push_back(obs(5, 2, 6, b, 180.0, 4.0));
+        rows.push_back(obs(5, 2, 6, 9, 0.0, 0.03));
+        rows.push_back(obs(5, 2, 6, 10, 0.01, 0.03));
+
+        OutlierRejectionSettings cfg;
+        cfg.z_cut = 3.0;
+        const auto res = reject_symmetry_outliers(crystal, rows, cfg);
+        CHECK_MSG(res.ok, res.reason);
+        CHECK(res.n_rejected == 2u);
+        for (int i = 0; i < 8; ++i)
+            CHECK(rows[static_cast<std::size_t>(i)].flag == 0);
+        CHECK((rows[8].flag & kIbadSymmetryOutlier) != 0);
+        CHECK((rows[9].flag & kIbadSymmetryOutlier) != 0);
     }
 
     // NOTE: must return finish(), not 0 -- CHECK only increments a counter,

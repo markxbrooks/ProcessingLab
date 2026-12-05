@@ -6,9 +6,13 @@
 namespace mosflm::diffraction {
 namespace {
 
-/// Near-beam |sin 2θ| below this → LP factor returns 1.0 (not physically
-/// valid on-axis; avoids singularity).
+/// Near-beam |sin 2θ| below this → treat as on-axis (return L·P = 1).
 constexpr double kSinTwoThetaFloor = 1e-8;
+
+/// Cap still-image Lorentz so 1/L cannot fall below the rotation-path
+/// default ``min_inverse_lorentz`` (1e-3). Without this, L = 1/|sin 2θ|
+/// grows without bound toward the beam and undoes any pre-LP σ floor.
+constexpr double kMinInverseLorentzStill = 1e-3;
 
 }  // namespace
 
@@ -42,7 +46,11 @@ double lp_factor(
         }
     }
     const double abs_s2 = std::fabs(s2);
-    const double L = (abs_s2 > kSinTwoThetaFloor) ? (1.0 / abs_s2) : 1.0;
+    if (!(abs_s2 > kSinTwoThetaFloor)) {
+        return 1.0;
+    }
+    // L = 1/|sin 2θ|, capped so 1/L ≥ kMinInverseLorentzStill.
+    const double L = 1.0 / std::max(abs_s2, kMinInverseLorentzStill);
     return L * P;
 }
 
@@ -60,6 +68,7 @@ void apply_lp_inplace(
     const double corr = (lp > 1e-12) ? (1.0 / lp) : 1.0;
     intensity *= corr;
     sigma *= corr;
+    floor_sigma_post_lp(sigma);
 }
 
 double rotation_lp_correction(

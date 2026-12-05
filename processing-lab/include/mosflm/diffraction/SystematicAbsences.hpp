@@ -28,8 +28,11 @@ struct AbsenceAnalysis {
     bool laue_group_checked{false};
 };
 
-/// Score tetragonal twofold intensity relations and Fourier-screen axial
-/// I/sigma observations for periodic absences. Returns a screw-axis hypothesis.
+/// Fourier-screen axial I/sigma for periodic absences, and — when the metric
+/// is tetragonal — score the two added twofold intensity relations of Laue
+/// 4/mmm. A passing twofold test suggests P 41 21 2 / P 43 21 2 (SG 92) so
+/// SCALE and OUTLIER can group under 4/mmm; axial screw periods raise
+/// confidence but do not gate the suggestion.
 [[nodiscard]] AbsenceAnalysis analyze_systematic_absences(
     const std::vector<crystal::MosflmReflection>& reflections,
     bool tetragonal_metric
