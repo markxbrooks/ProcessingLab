@@ -148,6 +148,69 @@ mean-1 constraint, roughness penalty. `CONTROL SCALE ON|OFF`, default off.
 does not move, the premise in §2 is wrong and stop to find out why before
 building more.
 
+**Stage 1 — K_i — DONE 2026-12-04.** `diffraction::BatchScaling`, wired into
+CORRECT behind `CONTROL SCALE ON|OFF [λ]`, default off. Measured on the full
+2400-frame sweep, same code path, only the keyword differing:
+
+| | SCALE off | SCALE on | |
+| --- | --- | --- | --- |
+| R-meas | 31.6% | **23.9%** | −7.7 pts |
+| R_obs | 30.2% | **22.7%** | −7.5 pts |
+| R_exp | 27.0% | 27.6% | |
+| I/σ | 6.87 | 7.00 | |
+| CC½ | 98.3% | **99.2%** | |
+| Completeness | 84.3% | 84.3% | unchanged |
+| Observations | 1,382,914 | 1,382,914 | unchanged |
+
+By shell, the gain is concentrated exactly where §2 predicted — the strong
+low- and mid-resolution data — and vanishes in the noise-limited shells:
+
+| Shell | R-meas off | R-meas on | Δ |
+| --- | --- | --- | --- |
+| 9.99 Å | 29.6% | **17.9%** | −11.7 |
+| 5.12 Å | 20.2% | **9.1%** | −11.1 |
+| 3.44 Å | 21.5% | **10.3%** | −11.2 |
+| 2.59 Å | 21.0% | **10.9%** | −10.1 |
+| 2.08 Å | 27.0% | **19.5%** | −7.5 |
+| 1.74 Å | 38.1% | 33.3% | −4.8 |
+| 1.49 Å | 62.9% | 61.0% | −1.9 |
+| 1.31 Å | 85.6% | 85.5% | −0.1 |
+| 1.16 Å | 96.1% | 96.3% | +0.2 |
+
+**The §1 target is met overall and missed at 9.99 Å.** "31.6% → low 20s" —
+achieved, 23.9%. "9.99 Å → ~10%" — not achieved, 17.9%. But 5.12 Å reached
+9.1% and 3.44 Å 10.3%, *better* than the 9.99 Å shell, which suggests the
+9.99 Å residual is not un-modelled scale but that shell's own weakness: it
+holds only 276 unique reflections, so it has the fewest mates per group of any
+shell and constrains a per-frame scale least well. The prediction that it
+would do most of the work was right in direction and wrong in picking it as
+the best probe — the same mistake §3.1 of `CURRENT_STATUS.md` made.
+
+On the Phase 2 success criterion (full-sweep minus wedge-floor → 0): the
+9.99 Å growth above the 25-frame floor of 8.7% went from 20.9 points to
+**9.2 points**. Roughly halved, not eliminated.
+
+**Fitted scales match XDS where it counts.** Range 0.393–1.368 with mean
+|K−1| = 0.187, against XDS's 0.676–1.367 and 0.191. The mean deviation agrees
+to within 2%, which is strong evidence the model is finding the real
+modulation rather than fitting noise. The low end does not agree, and that is
+the open question below.
+
+**Two known limitations, both measured rather than suspected:**
+
+1. **The fit hit the 30-iteration cap without converging** (residual
+   0.073 → 0.039, `convergence_tol` 1e-5 on absolute scale change). The
+   300-frame case converged in 13 iterations, so the solver works; 2400
+   coupled parameters simply need more. The tolerance is tight enough that
+   this may be practically converged, but that is **unverified**, so the
+   −7.7 points is a lower bound. Cheapest next step: raise `max_iterations`,
+   expose it on the keyword, and re-measure.
+2. **Minimum scale 0.393 against XDS's 0.676.** Either real (XDS's own
+   model may be more constrained) or over-fitting on low-completeness frames
+   where λ = 1.0 is too weak to hold them. Worth a λ sweep before Stage 2,
+   judged on 9.99 Å R-meas rather than on the fit residual — which λ
+   trivially improves by construction.
+
 **Stage 2 — decay.** One B against accumulated dose. Small, and independent
 enough of K_i to be low-risk.
 *Checkpoint:* high-resolution shells improve; low-resolution barely moves.

@@ -35,21 +35,22 @@ exist yet.**
 
 Full 2400-frame sweep, same images, same space group (P4):
 
-| Statistic | PL before fix | PL after fix | XDS CORRECT |
-| --- | --- | --- | --- |
-| Observations | 1,291,959 | 1,282,084 | 1,499,426 |
-| Unique | 142,618 | 142,648 | 145,542 |
-| Completeness | 84.1% | 84.1% | 84.4% |
-| R_obs | 55.0% | 29.8% | 14.0% |
-| R_exp | 30.2% | 27.2% | 14.2% |
-| **R-meas** | **57.7%** | **31.4%** | **14.6%** |
-| I/σ | 4.72 | 6.58 | 7.99 |
-| CC½ | 94.3% | 98.3% | 99.9% |
+| Statistic | PL before fix | PL after fix | PL + per-frame scale | XDS CORRECT |
+| --- | --- | --- | --- | --- |
+| Observations | 1,291,959 | 1,382,914 | 1,382,914 | 1,499,426 |
+| Completeness | 84.1% | 84.3% | 84.3% | 84.4% |
+| R_obs | 55.0% | 30.2% | 22.7% | 14.0% |
+| R_exp | 30.2% | 27.0% | 27.6% | 14.2% |
+| **R-meas** | **57.7%** | **31.6%** | **23.9%** | **14.6%** |
+| I/σ | 4.72 | 6.87 | 7.00 | 7.99 |
+| CC½ | 94.3% | 98.3% | 99.2% | 99.9% |
 
-Both ProcessingLab columns are unscaled and matched at 2225 frames, where the
-pre-fix run stopped; the "after" run completed all 2400 (R-meas 31.6%, I/σ
-6.87, CC½ 98.3%, 84.3% complete, 1,382,914 observations). The fix is §4
-Phase 1, measured there.
+Column 1 is the Oct 29 baseline at 2225 frames, where that run stopped;
+columns 2–4 are the full 2400. Two changes separate column 1 from column 3:
+§4 Phase 1 (the refinement fix, 57.7% → 31.6% matched at 2225 frames) and
+§4 Phase 2 Stage 1 (the per-frame scale, 31.6% → 23.9%). Only the decay,
+absorption and outlier-rejection terms now stand between column 3 and a fair
+comparison with XDS; I/σ is already within 13% of it.
 
 That comparison is not like-for-like — XDS's column is post-correction — and
 the report says so. But the gap survives a fair comparison. Frames 154–460
@@ -120,12 +121,18 @@ deviation 19% contributes ~19% R_obs on its own, on strong fully-recorded
 reflections. That matches the observed growth (√(28.5² − 8.7²) ≈ 27%)
 to within the precision of this kind of estimate.
 
-**ProcessingLab's `CORRECT` does not correct anything.** It performs
-systematic-absence analysis, picks a space group, writes an MTZ, and reprints
-the same unscaled table (`ControlSession.cpp:2781-2865`). There is no batch
-scale, no decay/B-factor, no absorption or modulation surface, and no outlier
-rejection. XDS puts all of that in INTEGRATE (per-frame SCALE) and CORRECT
-(DECAY, ABSORP, MODPIX).
+**`CORRECT` now applies a per-frame scale** (`CONTROL SCALE ON`, Phase 2
+Stage 1, added 2026-12-04). It was previously true that CORRECT corrected
+nothing: it did systematic-absence analysis, picked a space group, wrote an
+MTZ and reprinted the same unscaled table. There is still **no decay/B-factor,
+no absorption or modulation surface, and no outlier rejection** — Stages 2–4.
+XDS puts the per-frame SCALE in INTEGRATE and the rest in CORRECT (DECAY,
+ABSORP, MODPIX).
+
+The scale model confirms the diagnosis above. Fitted over the full sweep it
+gives mean |K−1| = **0.187** against XDS's **0.191** — agreement to within 2%
+on an independently measured quantity — and removes **7.7 points** of
+full-sweep R-meas (31.6% → 23.9%). See §4 Phase 2 and `PHASE2_SCALING.md`.
 
 ### 3.3 Cause 2 — sweep-wide refinement is applied with a 6 px residual
 
@@ -574,7 +581,8 @@ scaled statistics stop depending on Aimless's SDCORRECTION to rescue them.
 | Cause | Phase | Contribution, as measured or estimated |
 | --- | --- | --- |
 | ~~Sweep refinement applied with 6 px residual~~ **fixed** | 1 ✓ | **measured: R-meas 57.7% → 31.4% at 2225 frames**; was the dominant cause |
-| No per-frame scale / decay / absorption | 2 | ~19% R_obs; dominates the strong low-resolution shells (9.99 Å barely moved: 29.0% → 28.5%) |
+| ~~No per-frame scale~~ **done, Stage 1** | 2 ✓ | **measured: R-meas 31.6% → 23.9%** full sweep; mean \|K−1\| 0.187 vs XDS's 0.191 |
+| No decay / absorption / outlier rejection | 2 | the rest of the scale model (Stages 2–4); 9.99 Å still 17.9% against a 8.7% wedge floor |
 | Peak box sized from the wrong σ; 1D aperture correction | 3 | up to 24% position-dependent flux loss |
 | Reflecting range ~2.5× too wide; SIGMAB = 0 | 3 | 2.2× excess predictions, wrong partialities |
 | σ from counting statistics only | 4 | R_exp unusable; Chi² = 75 at 9 Å |
