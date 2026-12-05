@@ -550,6 +550,15 @@ if(BUILD_TESTING)
     target_link_libraries(test_positional_refinement PRIVATE processinglab_geometry)
     add_test(NAME positional_refinement COMMAND test_positional_refinement)
 
+    # Measurement tool, not a test: sweeps the batch-scaling smoothness over
+    # an existing MTZ. EXCLUDE_FROM_ALL because it is only wanted when the
+    # question comes up; build it with
+    #   cmake --build <build> --target lambda_sweep
+    add_executable(lambda_sweep EXCLUDE_FROM_ALL
+        tools/lambda_sweep.cpp
+    )
+    target_link_libraries(lambda_sweep PRIVATE processinglab_geometry)
+
     add_executable(test_batch_scaling
         tests/unit/test_batch_scaling.cpp
     )

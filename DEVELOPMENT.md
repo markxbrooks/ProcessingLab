@@ -48,6 +48,22 @@ known-indexed PROCESS (CCP4's `ipmosflm` by default):
 ./processing-lab/tools/bench_ipmosflm_perf.sh
 ```
 
+To choose the batch-scaling smoothness λ (`CONTROL SCALE`) without
+re-integrating once per value:
+
+```bash
+cmake --build processing-lab/build --target lambda_sweep
+./processing-lab/build/lambda_sweep run_dir/correct.mtz
+```
+
+It reads the reflections back from an unscaled PROCESS/CORRECT MTZ and calls
+the same `refine_batch_scales` / `compute_data_quality` as a real run, so a
+ten-value sweep takes seconds instead of hours and the numbers line up with
+CORRECT's own table. Pass `--cell`, `--spacegroup` and `--resolution` to match
+the data — the defaults are thaumatin's — and read CC(1/2) rather than R-meas
+to spot the over-fitting collapse below λ ≈ 0.1. The target is excluded from
+`all`. See `doc/PHASE2_SCALING.md` for what the sweep showed.
+
 An experimental build splices the C++ `PREDICT` into the Fortran program:
 
 ```bash
