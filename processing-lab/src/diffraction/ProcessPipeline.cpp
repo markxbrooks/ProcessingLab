@@ -933,7 +933,12 @@ ProcessRequest ProcessPipeline::known_indexed_insulin(
     prediction.phi_step_deg = 0.025;
     prediction.apply_systematic_absences = true;
     prediction.exclude_ice_rings = false;
-    prediction.exclude_cusp = true;
+    // The blind cone is resolution-dependent: a reflection is reachable while
+    // |axis·q̂| ≤ sqrt(1 − (λ/2d)²), which is 0.945 at 1.5 Å but 0.9988 at
+    // 10 Å, so any fixed cusp_fraction over-culls at low resolution. min_zeta
+    // already guards the blind region with the geometry's own ζ, and the Ewald
+    // solver returns nothing for reflections that never reach the sphere.
+    prediction.exclude_cusp = false;
     prediction.cusp_fraction = 0.035;
     prediction.max_phi_width_deg = 5.0;
     prediction.apply_reek_detector_margin = true;

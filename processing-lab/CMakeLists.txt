@@ -696,6 +696,11 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test_prediction_divergence PRIVATE processinglab_geometry)
     add_test(NAME prediction_divergence COMMAND test_prediction_divergence)
+    add_executable(test_predict_cusp
+        tests/unit/test_predict_cusp.cpp
+    )
+    target_link_libraries(test_predict_cusp PRIVATE processinglab_geometry)
+    add_test(NAME predict_cusp COMMAND test_predict_cusp)
 
     add_executable(test_control_session
         tests/unit/test_control_session.cpp

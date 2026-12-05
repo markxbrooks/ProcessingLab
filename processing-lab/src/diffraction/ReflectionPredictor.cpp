@@ -153,8 +153,15 @@ PredictionResult predict_rocking(
                 }
                 const Eigen::Vector3d q0 = UB * Eigen::Vector3d(h, k, l);
                 const double qn = q0.norm();
+                // Near-spindle (cusp) means q nearly PARALLEL to the axis,
+                // |axis·q̂| → 1: those never satisfy the Ewald condition. This
+                // test read "< cusp_fraction", which instead discarded the
+                // zero layer q ⊥ axis — the best-recorded reflections. On
+                // thaumatin that band held 3.0% of XDS's observations, PL was
+                // missing 94.8% of them, and it was 55% of PL's in-gate
+                // observation deficit (COMPARISON_PLAN Stage 3).
                 if (st.exclude_cusp && qn > 1e-12 &&
-                    std::fabs(axis.dot(q0)) / qn < st.cusp_fraction) {
+                    std::fabs(axis.dot(q0)) / qn > 1.0 - st.cusp_fraction) {
                     continue;
                 }
                 for (double phic : ewald_phi_solutions_about_axis_deg(q0, lambda, axis)) {
@@ -365,9 +372,10 @@ PredictionResult ReflectionPredictor::predict(
                 const Eigen::Vector3d q0 = UB * Eigen::Vector3d(h, k, l);
                 if (request.settings.exclude_cusp) {
                     const double qn = q0.norm();
+                    // Same inversion as the rocking path above.
                     if (qn > 1e-12 &&
-                        std::fabs(axis.dot(q0)) / qn <
-                            request.settings.cusp_fraction) {
+                        std::fabs(axis.dot(q0)) / qn >
+                            1.0 - request.settings.cusp_fraction) {
                         continue;
                     }
                 }

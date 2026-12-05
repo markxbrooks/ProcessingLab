@@ -749,7 +749,9 @@ PL records 6% fewer observations than DIALS or XDS in every shell.
 2. Recover the largest class first, one class per run.
 
 **Gate:** PL / DIALS observation ratio at least 0.98 in every shell to
-1.5 Å, with no shell's R-meas worse than before.
+1.5 Å, with no shell's R-meas worse than before. **Met** by `pl_cusp`
+(item 6): worst shell 0.988, overall 1.0139, R-meas equal or better in
+every shell to 1.31 Å.
 
 #### Stage 3 results (2026-12-05)
 
@@ -803,6 +805,111 @@ prediction was `!ok`. Reverted.
 (0.98 in every shell) is not met; the remaining gap is prediction
 coverage (`other_unmatched`), which needs a different lever than reach
 padding. Stage 4 leads next for the Rfree/CC½ gap at 1.30 Å.
+
+> **6. Lever C — `exclude_cusp` was culling the zero layer (`pl_cusp`).
+> The gate is cleared.** `other_unmatched` was not prediction coverage in
+> general; it was one inverted comparison.
+> `ReflectionPredictor` discarded a prediction when
+> `|axis·q̂| < cusp_fraction`, with `cusp_fraction = 0.035` in the PROCESS
+> paths. That is the **zero layer** — scattering vector perpendicular to
+> the spindle — which sweeps cleanly through the Ewald sphere and is the
+> best-recorded part of a rotation dataset. The blind cone ("cusp") is the
+> *other* end, q nearly parallel to the axis, which never reaches the
+> sphere at all. The cull was removing precisely the reflections it should
+> have kept, and the doc comment described the end it was not testing.
+>
+> The miss rate against XDS locates the threshold to the digit:
+>
+> | `\|axis·q̂\|` | n | PL miss rate |
+> | --- | --- | --- |
+> | 0.000–0.010 | 12,829 | **100.00%** |
+> | 0.010–0.020 | 12,988 | **100.00%** |
+> | 0.020–0.035 | 19,148 | **87.69%** |
+> | 0.035–0.050 | 19,372 | 15.67% |
+> | 0.050–0.080 | 36,994 | 4.98% |
+> | 0.080–1.010 | 1,398,117 | 3.6–4.6% |
+>
+> That band holds **3.00%** of XDS's observations, PL was missing **94.76%**
+> of them, and it was **41.6% of all misses and 55.0% of in-gate misses**.
+> The band images as a line of constant detector-fast coordinate through
+> the beam centre — median `|x − ORGX|` **29 px** against 870 px for
+> everything else — which is why it hid: `classify_pl_misses.py` tested
+> `|y − cy|` for its `spindle_line` tag, the perpendicular line, and found
+> 25 of 114k misses. Fixed, with a `zero_layer` tag.
+>
+> **Fix.** The predicate is corrected in both predictor paths, and the
+> PROCESS paths now leave `exclude_cusp` **off**. A fixed threshold cannot
+> be right at either end: the blind cone is resolution-dependent, since a
+> reflection is reachable while `|axis·q̂| ≤ sqrt(1 − (λ/2d)²)`, which is
+> 0.945 at 1.5 Å but 0.9988 at 10 Å. `min_zeta` already guards that region
+> using the geometry's own ζ, and the Ewald solver returns nothing for
+> reflections that never reach the sphere. `test_predict_cusp` pins the
+> sense. Measured against `pl_mosaic_b`, the tree state it differs from by
+> this one lever:
+>
+> | | `pl_mosaic_b` | `pl_cusp` |
+> | --- | --- | --- |
+> | integrated | 1,461,424 | **1,506,154** (+3.1%) |
+> | PL/XDS observations | 0.9368 | **0.9969** |
+> | in-gate miss rate | 6.24% | **0.73%** |
+> | PL/DIALS to 1.5 Å | 0.9776 | **1.0139** |
+> | worst shell ratio | 0.949 | **0.988** |
+>
+> Per-shell PL/DIALS runs 0.988–1.025 with **every shell at or above 0.98**,
+> and the band's own miss rate falls to 2.17% — the same ~2.2% as every
+> other band, so the step function is gone rather than shifted. R-meas is
+> equal or better in every shell to 1.31 Å and I/σ better in all of them
+> (4.94 against 4.85 at 1.49 Å). **Both halves of the Stage 3 gate are
+> met.** The deficit that remains is beyond 1.5 Å (8.47% → 5.95%), outside
+> the gate, and largely `detector_margin_px = 24` costing ~2.2% of
+> detector area at the corner.
+>
+> **7. Two corrections to the figures above.** ζ is not a factor: only
+> **165** XDS observations fall below `min_zeta = 0.05`, 0.1% of misses, so
+> item 2's blind-region reading does not survive. And about **0.9 pp** of
+> the published 7.60% was the ±2-frame/±2-px match window, not a real
+> deficit — widening to ±8/±6 gives 6.74%, and 11.3% of the quoted misses
+> have a PL neighbour just outside the window. Of what is left, **26.8% of
+> XDS's observations lie beyond 1.5 Å** and cannot be counted against a
+> gate written to 1.5 Å. New tool: `tools/headtohead/pl_miss_geometry.py`,
+> which reads its whole geometry from the `XDS_ASCII.HKL` header and so
+> needs no PL instrumentation.
+>
+> **8. Rfree does not move, and the Mosflm gap is closed anyway.** Paired
+> on the four free sets, `pl_cusp − pl_mosaic_b` is **+0.0001 (0.3σ)** at
+> 1.50 Å and **−0.0001 (0.1σ)** at 1.30 Å, mixed in sign. Recovering 45k
+> observations and clearing the gate changes refinement by nothing
+> measurable — worth recording, because the Stage 3 gate is a
+> completeness gate and this is the evidence that completeness was not
+> what Rfree was waiting for.
+>
+> Where PL now stands, paired on the same four sets:
+>
+> | `pl_cusp` minus | 1.50 Å | | 1.30 Å | |
+> | --- | --- | --- | --- | --- |
+> | Mosflm | +0.0000 | 0.1σ | **−0.0014** | 6.6σ |
+> | DIALS | **−0.0018** | 5.3σ | +0.0050 | 10.3σ |
+> | XDS | **−0.0116** | 35.5σ | **−0.0068** | 11.9σ |
+>
+> **The 0.0062 gap to Mosflm at 1.50 Å that framed Stages 3–5 is gone.**
+> PL is level with Mosflm at 1.50 Å, ahead of it at 1.30 Å, ahead of DIALS
+> at 1.50 Å, and ahead of this XDS reference at both cutoffs — while its
+> *R-meas* is still worse than XDS's, which is the sharpest form yet of the
+> standing item to drop the R-meas headline from `CURRENT_STATUS.md` in
+> favour of R/Rfree. The single place another program is still ahead is
+> **DIALS at 1.30 Å by 0.0050 (10.3σ)**, the weak high-resolution shells,
+> which is Stage 4's subject. Most of the closure came from Stage 2 and
+> `pl_mosaic_b`, not from Lever C; Lever C's contribution is the
+> observation count and the gate.
+>
+> **Open.** Lever A (item 5) was kept although it made the lowest shell
+> worse (0.048 → 0.053), and the merged R-meas is still 0.154/0.052 against
+> `pl_lpfloor`'s 0.150/0.050 — that regression is Lever A's, not Lever C's,
+> which is neutral-to-better on its own baseline. Now that Lever C supplies
+> +3.1% of its own, Lever A should be re-tested rather than assumed: it is a
+> relaxed quality guard (masked pixels under the peak) earning its keep only
+> through a count the gate no longer needs. Reverting it would cost roughly
+> the gate's whole margin, so it is a real trade to measure, not a cleanup.
 
 ### 2.5b Scan-varying mosaicity (Mosflm / DIALS ideas)
 
@@ -930,3 +1037,19 @@ COMBINE lost outright, so the Stage 4 branch is shut for now.
 Stage 2 is still taken first, out of order, because it is cheap, diagnosed
 and clears its own gate — not because it leads. The remaining order is
 unchanged.
+
+**Stages 2 and 3 are now done, and the target they were aimed at is gone.**
+Paired on the four free sets, PL is level with Mosflm at 1.50 Å (+0.0000,
+0.1σ) and ahead of it at 1.30 Å (−0.0014, 6.6σ), so the 0.0062 gap that
+chose this order no longer exists. Only **DIALS at 1.30 Å** is still ahead,
+by **0.0050 (10.3σ)**, and only at the fine cutoff — the weak outer shells.
+
+**Stage 4 leads next**, on its own merits rather than by Stage 1's branch:
+the surviving deficit is exactly what Stage 4 addresses (outer-shell CC½
+0.36 against DIALS's 0.66 at 1.30 Å), and its gate — outer CC½ ≥ 0.55 and
+Rfree ≤ 0.195 at 1.30 Å — is now the binding one, with PL at 0.1955. Note
+that Stage 1 shut the *merge-time* COMBINE branch, which is Stage 4 step 3;
+steps 1 and 2, the `IPR` scale and the profile model itself, were never
+tested and are what remains. Stage 5 keeps its place behind it, and its
+premise is untouched: a 1.6-pixel mean parallax shift is not something any
+of Stages 2–3 addressed.

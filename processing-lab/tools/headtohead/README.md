@@ -71,6 +71,33 @@ Report Rfree as the four-set mean from `dimple_sweep.sh` and
 single-set noise at sd 0.0015-0.0031, so one Rfree cannot resolve a
 difference below about 0.007.
 
+And compare programs **paired on the same free sets**, not as a difference
+of two means: which reflections land in a free set is the dominant noise
+and cancels in a per-set difference. Unpaired, PL - DIALS at 1.50 A reads
+2.4 sigma; paired it is 5.4 sigma. The ~0.007 floor above applies to
+unpaired single-set comparisons only -- paired four-set differences resolve
+about 0.002.
+
+```bash
+# which reference observations PL lacks, and why
+ccp4-python $T/classify_pl_misses.py --pl-mtz $S/pl/correct.mtz \
+    --xds-ascii $S/xds/XDS_ASCII.HKL --omits $S/pl_s3class/process_omits.csv
+ccp4-python $T/pl_miss_geometry.py $S/pl/correct.mtz $S/xds/XDS_ASCII.HKL
+```
+
+`classify_pl_misses.py` asks which omit reason PL recorded, so it needs an
+instrumented PROCESS pass (`process_omits.csv`). `pl_miss_geometry.py` asks
+where the misses sit in diffraction geometry -- zeta, `|axis.qhat|`,
+resolution, and the sensitivity of the miss rate to the match window -- and
+needs only the two files, reading its geometry from the `XDS_ASCII.HKL`
+header. Reach for the second when the first lands most of the misses in
+`other_unmatched`: a cull with the wrong sense shows up there as a cliff in
+the miss rate at the threshold, which is how Stage 3's `exclude_cusp` bug
+was found. Mind two traps it exists to avoid -- a miss rate that keeps
+falling as the match window widens is a matching artifact, and on thaumatin
+26.8% of XDS's observations lie beyond 1.5 A and cannot be counted against
+a gate written to 1.5 A.
+
 Both discover the merges present rather than taking a fixed list, so a new
 variant appears without editing them. The four original programs keep their
 column order; anything else is appended alphabetically

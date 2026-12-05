@@ -71,7 +71,11 @@ struct PredictionSettings {
     /// ``MINIMUM_ZETA``). A cap on the φ width itself also scales with
     /// MOSAIC and dropped every reflection once MOSAIC passed ~0.85°.
     double min_zeta{0.05};
-    /// Reject near-spindle (cusp) reflections: ``|q_x| / |q| < cusp_fraction``.
+    /// Reject near-spindle (cusp) reflections, whose scattering vector is
+    /// nearly parallel to the rotation axis and which therefore never reach
+    /// the Ewald sphere: ``|axis·q̂| > 1 - cusp_fraction``. Note the sense —
+    /// ``|axis·q̂| → 0`` is the zero layer, the best-recorded reflections,
+    /// not the cusp.
     bool exclude_cusp{false};
     double cusp_fraction{0.05};
     /// Shrink the on-detector acceptance by this many pixels (REEK margin).

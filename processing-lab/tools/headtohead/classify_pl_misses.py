@@ -202,6 +202,16 @@ def main() -> int:
             tags.append("module_gap")
         if near_edge(x, y, args.nx, args.ny):
             tags.append("det_edge")
+        # The zero layer (q perpendicular to the spindle) images as a line
+        # of constant detector-fast coordinate through the beam centre, so
+        # for this Eiger -- rotation axis along fast -- it is |x - cx|, not
+        # |y - cy|. Testing the perpendicular line found 25 of 114k misses
+        # and hid the inverted exclude_cusp cull inside other_unmatched for
+        # a whole Stage 3 pass; the band's median |x - cx| is 29 px against
+        # 870 px for everything else. Use pl_miss_geometry.py to test
+        # |axis.qhat| directly rather than inferring it from XY.
+        if abs(x - args.cx) < 40:
+            tags.append("zero_layer")
         if abs(y - args.cy) < 40:
             tags.append("spindle_line")
         if z <= 5 or z >= 2395:
@@ -243,6 +253,7 @@ def main() -> int:
             "overlap_sum",
             "sweep_edge",
             "other_unmatched",
+            "zero_layer",
         }
     }
     if recoverable:

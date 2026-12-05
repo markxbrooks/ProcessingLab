@@ -2834,7 +2834,12 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     // REEK PROCESS: do not widen Ewald with mosaic (avoids multi-frame
     // over-prediction / extreme multiplicity vs DIALS).
     prediction.exclude_ice_rings = false;
-    prediction.exclude_cusp = true;
+    // The blind cone is resolution-dependent: a reflection is reachable while
+    // |axis·q̂| ≤ sqrt(1 − (λ/2d)²), which is 0.945 at 1.5 Å but 0.9988 at
+    // 10 Å, so any fixed cusp_fraction over-culls at low resolution. min_zeta
+    // already guards the blind region with the geometry's own ζ, and the Ewald
+    // solver returns nothing for reflections that never reach the sphere.
+    prediction.exclude_cusp = false;
     prediction.cusp_fraction = 0.035;
     // NWMAX-like cap (degrees). Multiplicity is controlled by not widening
     // the Ewald gate with mosaic (REEK PROCESS policy).
