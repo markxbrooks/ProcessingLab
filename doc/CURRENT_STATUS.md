@@ -246,6 +246,26 @@ Two distinct deficits, re-measured after this tranche:
    > holds σ that already have `b` folded in, so it could not have detected
    > the effect. The run above is the valid test, and it says the opposite.
 
+   **Superseded on the current tree — the cause was DEFPIX, not the missing
+   pair test.** Re-measured on 702888a (COMPARISON_PLAN Stage 0 item 3), the
+   pair test screens 12,519 multiplicity-2 groups and flags **zero**. The
+   9.99 Å shell's χ² is **1.60** with nothing rejected there, and the error
+   model still fits `b = 0` (`a = 1.069`, mean χ² 0.92). So:
+
+   - The (1,1,0) beamstop doublet that carried 99.95% of the inner shell's
+     χ² **no longer exists as a pathology**. The DEFPIX inner-shadow fix
+     changed which pixels near the beamstop are trusted, and that removed
+     it at source.
+   - Those 29 pairs were therefore a *symptom* of the DEFPIX defect, not an
+     independent one, and the `b = 1.778e-3` they drove was a second-order
+     consequence of the same thing. The two fixes were measured on different
+     trees and only one of them was load-bearing.
+   - **D12's measured effect on the current tree is nil.** It remains worth
+     keeping as a safeguard — a 318σ doublet should not be able to ship
+     unexamined, and nothing else in CORRECT would catch one — but it should
+     not be credited with the χ² or the `b` improvement. The DEFPIX fix gets
+     both.
+
 **Error model.** With the doublets screened, PL fits **`a = 1.062, b = 0`**,
 mean χ² **0.92**. XDS uses `a = 4.0, b = 1.0e-4`; `a` is not commensurable
 between them (different `var_counting` definitions).
@@ -255,8 +275,9 @@ This closes a loop that ran through three wrong answers:
 | Fit | `a` | `b` | why it was wrong |
 | --- | --- | --- | --- |
 | close-1.5Å (Grok) | 1.164 | 0 | omitted the LOO mean's variance, so `a` absorbed a multiplicity factor |
-| after the LOO fix | 0.914 | 1.778e-3 | `b` was driven by 29 unscreened doublets |
-| after LOO + D12 | **1.062** | **0** | — |
+| after the LOO fix | 0.914 | 1.778e-3 | `b` was driven by 29 unscreened doublets, themselves a DEFPIX artefact |
+| after LOO + D12 | 1.062 | 0 | measured before the ring-mask fix |
+| current tree (702888a) | **1.069** | **0** | D12 flags nothing here; DEFPIX had removed the cause |
 
 The LOO fix is vindicated quantitatively: at the dataset's mean multiplicity
 of ~10 it should divide `a` by about `n/(n−1)` ≈ 1.11, and 1.164 / 1.11 =
@@ -894,8 +915,10 @@ Shipped on thaumatin; honest-σ follow-up in `session_20261204_close15a`:
    leave-one-out mean, so `a` absorbed the ~`n/(n−1)` multiplicity factor and
    `b` was left with nothing to explain. The LOO fix alone gave
    **a = 0.914, b = 1.778e-3**, but that `b` was an artefact of 29
-   unscreened multiplicity-2 groups; with D12 in place the fit settles at
-   **a = 1.062, b = 0**, mean χ² **0.92**. So σ is slightly *conservative*
+   unscreened multiplicity-2 groups — which were themselves a DEFPIX
+   inner-shadow artefact (§2.1). On the current tree the fit settles at
+   **a = 1.069, b = 0**, mean χ² **0.92**, with the pair test flagging
+   nothing. So σ is slightly *conservative*
    after scaling and rejection and needs **no** intensity-proportional term
    on this dataset. χ² by shell is now 0.80–1.69 (total 1.10) and readable;
    it was dominated by a single reflection before D12. Still open: `a` is
@@ -978,7 +1001,7 @@ intensity stays summation). Headline **19.3% → 17.5%**. `ctest` **88/89**
 | ~~No outlier rejection~~ **shipped (CORRECT `OUTLIER`, default ON)** | 4 ✓ | **measured on Stage-1-scaled list, post-LOO-fix: R-meas 23.74% → 21.61%** (≈**2.1 pts**); shell-1 17.91% → 3.75%; nrej **0.685%**; CC½ 99.21 → 99.57. Pre-fix figures (21.47%, nrej 0.903%) over-rejected 3,013 observations on a mis-calibrated threshold |
 | Peak box sized from the wrong σ; 1D aperture correction | 3 | up to 24% position-dependent flux loss |
 | ~~Reflecting range too wide; SIGMAB = 0~~ **Phase 3 ✓** | 3 ✓ | SIGMAB **0.024°**; MOSAIC **0.068°** (freeze φ≈101°); NEWALD **~4.66k**; R-meas → **18.5%** |
-| ~~σ from counting statistics only~~ **Phase 4 ✓** | 4 ✓ | Gain ≥1; final fit **`a=1.062, b=0`**, mean χ² **0.92**, χ²-by-shell 0.80–1.69. The route there: `a=1.164, b=0` (LOO-variance artefact in `a`) → `a=0.914, b=1.778e-3` (`b` driven by 29 unscreened doublets) → corrected. No intensity-proportional σ term is needed on this data |
+| ~~σ from counting statistics only~~ **Phase 4 ✓** | 4 ✓ | Gain ≥1; final fit **`a=1.069, b=0`**, mean χ² **0.92** on the current tree. The route there: `a=1.164, b=0` (LOO-variance artefact in `a`) → `a=0.914, b=1.778e-3` (`b` driven by 29 doublets that were a DEFPIX artefact) → `b=0` again once DEFPIX was fixed. No intensity-proportional σ term is needed on this data |
 | Mid-res intensity / profile vs sum | residual | Obs gap not mid-res; profile A/B worse I/σ; aperture not on 0.5 floor; R-meas unchanged |
 | ~~Post-sweep cell + reintegrate~~ **wired** | residual ✓ | Runs after PROCESS; skipped on thaumatin (\|Δcell\|=0.014 Å) |
 | Dose-MOSAIC / SIGMA_XY→box / radial beam | weakdose | Only clean A/B (post-φ=180 rise) was headline-neutral. v1–v3 23–28% regressions were confounded. Freeze-only kept; SIGMA_XY apply and radial residual removed |

@@ -328,6 +328,89 @@ The baseline to beat is PL at R / Rfree **0.1662 / 0.1892** (1.50 Å) and
    That sets how small a difference later stages may claim.
 5. Correct the remaining "FLAG bit 128" wording in `doc/PHASE2_SCALING.md`.
 
+#### Stage 0 results (2026-12-05) — done
+
+1. **Harness moved** to `processing-lab/tools/headtohead/`, each script now
+   taking the session directory as its first argument, reading CCP4 from
+   `$CCP4_BIN`, and *discovering* which merges exist rather than hardcoding
+   the five program names — Stage 1 adds variants, which would otherwise mean
+   editing the reporting scripts. Verified by re-deriving the published
+   numbers: `summarize.py` on this session at `r150` reproduces §1.1 and
+   §1.3 exactly (Rfree 0.1892 / 0.1952 / 0.1851 / 0.1850 for PL / XDS /
+   DIALS / Mosflm; R-meas 15.4 / 13.1 / 12.8 / 13.9%), and `show_stats.py`
+   reproduces the whole 20-shell PL R-meas column. See the directory's
+   `README.md`.
+2. **`ctest` 88/89**, `insulin_isi` the only failure, as expected.
+3. **PL rerun on all 2400 frames** from the committed tree (702888a, no
+   patch) — `pl_fixed/` in this session. It reproduces the recorded headline
+   **exactly**: R-meas 18.8% before rejection, **17.5%** after, `nrej`
+   **9,591 (0.68%)**, error model `a = 1.069, b = 0`, mean χ² 0.92. Merged
+   through the harness it is **identical to the `pl` column in §1.3 to every
+   digit** at both cutoffs — 1,031,163 observations / R-meas 0.154 at
+   1.50 Å, 1,339,135 / 0.180 at 1.30 Å.
+
+   Two things that confirms. The committed tree reproduces
+   `d621460 + tree.patch` bit for bit, so the patch is now faithfully in
+   git. And Aimless rejects CORRECT's outliers by itself — the log says
+   "By default all flagged observations are rejected" and the observation
+   count matches the `accepted_only.py` merge exactly. **`accepted_only.py`
+   is no longer needed**; FLAG now carries bit 4 on exactly those 9,591
+   observations.
+
+   > The expectation in item 3 was right and a note I made against it was
+   > wrong. I had said the rerun should *beat* §1.3 because the tree has
+   > since gained the DEFPIX ring mask and the spindle axis. It should not:
+   > the `pl` run came from `session_20261204_ringmask` and already
+   > contained both. Reproducing §1.3 exactly is the correct outcome.
+
+4. **Rfree noise floor, measured.** `freerflag` 2.2 **has no seed and is
+   deterministic** — rebuilding the `unique` → `cad` → `freerflag` chain
+   (104,620 reflections, matching the original) and running it repeatedly
+   selects the identical 5,308 reflections every time, so item 4 could not
+   be done as written. The sets were generated instead with an explicit
+   seeded uniform draw (`tools/headtohead/make_free_sets.py`), which is
+   faithful because `freerflag`'s own selection is **uniform, not
+   resolution-stratified**: its free fraction wanders 4.67–5.35% across
+   equal-count resolution deciles, within binomial noise for p = 0.05 at
+   n ≈ 10,462. The three new sets overlap the original by 4.8–5.0%, i.e. at
+   chance.
+
+   Four free-R sets, PL and DIALS, both cutoffs, same model and merges:
+
+   | | R mean | R sd | R range | Rfree mean | Rfree sd | Rfree range |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | PL 1.50 Å | 0.1661 | 0.0002 | 0.0005 | 0.1865 | **0.0020** | 0.0042 |
+   | DIALS 1.50 Å | 0.1623 | 0.0003 | 0.0007 | 0.1821 | **0.0031** | 0.0064 |
+   | PL 1.30 Å | 0.1844 | 0.0004 | 0.0009 | 0.2021 | **0.0015** | 0.0030 |
+   | DIALS 1.30 Å | 0.1742 | 0.0003 | 0.0007 | 0.1905 | **0.0025** | 0.0059 |
+
+   **Rwork is an order of magnitude more stable than Rfree** (sd 0.0002–0.0004
+   against 0.0015–0.0031), which is what 95% of the reflections against 5%
+   buys.
+
+   **This loosens §1.6's caveat.** It said differences of 0.001–0.002 should
+   not be read. Two single-free-set Rfree values differ with sd
+   √2 × 0.002–0.003 ≈ 0.003–0.004, so the threshold is **about 0.007, not
+   0.002** — roughly three times stricter than assumed.
+
+   Consequences for the ranking in §1.1, all on a single free set:
+
+   - **Mosflm vs DIALS at 1.50 Å (0.1850 vs 0.1851) is noise**, as §1.6
+     suspected. On means of four sets DIALS leads Mosflm.
+   - **PL's deficit at 1.50 Å is real but marginal**: +0.0044 on means of
+     four, standard error 0.0018 — **2.4σ**. It would not have been safe to
+     claim from the single measurement in §1.1.
+   - **PL's deficit at 1.30 Å is solid**: +0.0116, se 0.0015 — **8.0σ**.
+   - **XDS vs PL at 1.30 Å (0.2042 vs 0.2030) is noise**, confirming §1.1's
+     own reading that "PL and XDS are 0.001 apart, which is not a
+     difference".
+
+   **Later stages must therefore report the mean over all four free sets**,
+   where the standard error is 0.0007–0.0016 (`collect_rfree_noise.py` prints
+   it), rather than a single Rfree.
+   Stage 4's gate (Rfree ≤ 0.195 at 1.30 Å) is sound on that basis: from
+   PL's mean of 0.2021 it asks for a drop of 0.007, about 4σ.
+
 ### 2.3 Stage 1: merge-only experiments
 
 No PL code changes. Four merges of the existing PL
