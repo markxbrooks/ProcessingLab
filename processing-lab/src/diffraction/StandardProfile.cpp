@@ -130,6 +130,15 @@ int derive_peak_half(
     if (box.peak_half_px >= 0) {
         return box.peak_half_px;
     }
+    // Match MeasIntegrator: when a regional map exists, size the profile
+    // grid for the largest tile so corner spots are not truncated.
+    if (box.half_box_map && !box.half_box_map->half_box.empty()) {
+        int h = box.half_box_map->fallback;
+        for (int v : box.half_box_map->half_box) {
+            h = std::max(h, v);
+        }
+        return std::clamp(h, 2, 14);
+    }
     const double px = std::max(detector.pixel_size_x_mm, 1e-9);
     const double py = std::max(detector.pixel_size_y_mm, 1e-9);
     const int hx = static_cast<int>(std::lround(0.5 * box.separation_x_mm / px));

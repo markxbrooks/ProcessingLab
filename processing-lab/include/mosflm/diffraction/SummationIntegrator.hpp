@@ -29,11 +29,11 @@ struct IntegrationSettings {
     int box_half_px{3};
     /// Background frame thickness outside the peak box (pixels).
     int bg_frame_px{2};
-    /// If true, scale intensity/sigma by ``lp_factor`` (still-image form,
-    /// kept for the C API). PROCESS uses ``rotation_lp`` instead.
+    /// If true, apply the still-image LP *correction* (``1/lp_factor``).
+    /// PROCESS uses ``rotation_lp`` instead; leave this false there.
     bool apply_lp{false};
     /// If true, :class:`ProcessPipeline` multiplies I/σ by
-    /// :func:`rotation_lp_correction` (divide by L·P, rotation Lorentz).
+    /// :func:`rotation_lp_correction` (rotation-method 1/(L·P)).
     bool rotation_lp{false};
     /// XDS ``FRACTION_OF_POLARIZATION`` (0 = unpolarized; ~0.98 synchrotron).
     double polarization_fraction{0.0};

@@ -269,6 +269,8 @@ set(MOSFLM_GEOMETRY_SOURCES
     src/diffraction/ProfileFitter.cpp
     src/diffraction/LpCorrection.cpp
     src/diffraction/BatchScaling.cpp
+    src/diffraction/OutlierRejection.cpp
+    src/diffraction/ErrorModel.cpp
     src/diffraction/DataQualityStats.cpp
     src/diffraction/SystematicAbsences.cpp
     src/refinement/PostRefinement.cpp
@@ -564,6 +566,17 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test_batch_scaling PRIVATE processinglab_geometry)
     add_test(NAME batch_scaling COMMAND test_batch_scaling)
+
+    add_executable(test_outlier_rejection
+        tests/unit/test_outlier_rejection.cpp
+    )
+    target_link_libraries(test_outlier_rejection PRIVATE processinglab_geometry)
+    add_test(NAME outlier_rejection COMMAND test_outlier_rejection)
+    add_executable(test_error_model
+        tests/unit/test_error_model.cpp
+    )
+    target_link_libraries(test_error_model PRIVATE processinglab_geometry)
+    add_test(NAME error_model COMMAND test_error_model)
 
     add_executable(test_partial_summation
         tests/unit/test_partial_summation.cpp
@@ -959,6 +972,11 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test_lab_frame PRIVATE processinglab_geometry)
     add_test(NAME lab_frame COMMAND test_lab_frame)
+    add_executable(test_orgx_beam_mapping
+        tests/unit/test_orgx_beam_mapping.cpp
+    )
+    target_link_libraries(test_orgx_beam_mapping PRIVATE processinglab_geometry)
+    add_test(NAME orgx_beam_mapping COMMAND test_orgx_beam_mapping)
 
     if(MOSFLM_FORTRAN_TESTS)
         add_executable(test_fortran_c_api

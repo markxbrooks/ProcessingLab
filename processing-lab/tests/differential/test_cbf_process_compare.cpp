@@ -393,9 +393,10 @@ int main() {
         integration,
         measurement,
         profile,
-        true,
-        true,
-        false,
+        true,   // use_profile
+        false,  // intensity_from_profile (default: summation stays I)
+        true,   // use_meas
+        false,  // enable_postrefinement
         {},
         0.0,
         true,  // scale_by_partiality (default)

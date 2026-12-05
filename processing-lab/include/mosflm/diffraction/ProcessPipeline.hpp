@@ -34,6 +34,9 @@ struct ProcessRequest {
     /// If true (default), use :class:`StandardProfileFitter` (MEAS + Rossmann).
     /// If false and ``use_meas``, use :class:`MeasIntegrator` only.
     bool use_profile{true};
+    /// If true, store profile-fitted I/σ as the primary intensity (IPR as I).
+    /// Default false: MOSFLM convention keeps summation as I (profile in IPR).
+    bool intensity_from_profile{false};
     /// If true and not ``use_profile``, use :class:`MeasIntegrator`.
     bool use_meas{true};
     /// Stage 2 post-refinement (D4). Off by default until oracle gates pass

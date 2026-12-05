@@ -25,6 +25,9 @@ struct ResolutionShellStats {
     double anomal_corr_pct{0.0};
     double sigano{0.0};
     int nano{0};
+    /// Mean leave-one-out ``(I − Ī)² / σ²`` over compared mates (−99 if none).
+    double chi2{-99.0};
+    int chi2_n{0};
 };
 
 /// Full completeness / quality report for an unmerged PROCESS reflection list.

@@ -46,13 +46,13 @@ int main() {
     CHECK_CLOSE(mosflm_lp_factor(&det, -50.0, 0.0),
                 mosflm_lp_factor(&det, 50.0, 0.0), 1e-12);
 
-    // apply_lp_inplace scales intensity and sigma by the same factor.
+    // apply_lp_inplace multiplies by 1/(L·P) — the still-image correction.
     double intensity = 100.0;
     double sigma = 10.0;
     const double factor = mosflm::diffraction::lp_factor(g, 50.0, 0.0);
     mosflm::diffraction::apply_lp_inplace(g, 50.0, 0.0, intensity, sigma);
-    CHECK_CLOSE(intensity, 100.0 * factor, 1e-9);
-    CHECK_CLOSE(sigma, 10.0 * factor, 1e-9);
+    CHECK_CLOSE(intensity, 100.0 / factor, 1e-9);
+    CHECK_CLOSE(sigma, 10.0 / factor, 1e-9);
 
     return mosflm_test::finish("c_api_lp");
 }

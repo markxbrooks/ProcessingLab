@@ -418,17 +418,21 @@ residual, so it is not the circular test that rejecting-by-residual would be.
    |K−1| of 0.187 lands within 2% of XDS's 0.191. Stage 1 already took the
    absorption; a surface could only add what is left over *within* a frame,
    and that is the 0.3%.
-2. **The real item is the cusp**, and it belongs in Phase 3 (integration
-   model), not Phase 2 (scaling) — the fix is partiality / rocking-curve
-   handling near the rotation axis, or σ inflation so those observations are
-   down-weighted rather than discarded. Rejection is the cheap stand-in and
-   is worth ~0.8 points overall, but it costs I/σ (7.00 → 6.83) and is
-   throwing data away rather than measuring it properly.
+2. **The cusp is an integration-model item (Phase 3), not a Phase 2
+   rejector.** A geometric `|sin ψ| < 0.20` cut is worth ~0.8 points overall
+   (and ~6.8 in the 9.98 Å shell) but costs I/σ, and — decisive additivity,
+   2026-12-04 — **outlier rejection largely subsumes it**. On the scaled
+   list, `|z| > 3` alone captures most of that win; adding the cusp cut on
+   top buys only ~0.17 R-meas points, leaves shell-1 flat (3.81 → 3.80), and
+   costs further I/σ. Outliers are ~9.8× enriched in the cusp, so a
+   residual-based cut already removes most of that population. Keep cusp
+   physics on the Phase 3 list (partiality / rocking near the axis); do
+   **not** ship a geometric cusp rejector in CORRECT.
 3. **The gap to XDS is still mostly unexplained.** 23.74% vs 14.6% is 9.1
    points; per-frame scale is done, decay measured at ~0, absorption ruled
-   out, cusp sized at ~0.8. Roughly 8 points remain, and the leading
-   candidate is now what §3.2 lists as still missing: **outlier rejection**
-   (XDS has it, PL has none) plus the integration model itself.
+   out, cusp sized at ~0.8 and then shown to be largely redundant with
+   `|z|>3`. Roughly 8 points remain; the leading candidate is **outlier
+   rejection** (XDS has it, PL had none) plus the integration model itself.
 
 *Latent trap found while checking this, not a bug in the measured path:*
 `lp_factor` returns `L·P` and `apply_lp_inplace` **multiplies** by it, so
@@ -438,16 +442,22 @@ error instead of removing it. It is switched off in PROCESS
 C-API path, so no measurement here is affected. Worth fixing or documenting
 before anyone enables `apply_lp`.
 
-**Stage 4 — outlier rejection — now the leading candidate, not the
-afterthought.** It was scheduled last because it is meaningless before a
-scale exists. A scale now exists, Stages 2 and 3 both came back negative, and
-~8 of the 9.1-point gap to XDS is unaccounted for — with outlier rejection
-the main thing §3.2 still lists as missing. Reject on normalised deviation
-from the group mean, and report counts; a rejection pass that quietly
-discards 5% of the data can manufacture a good R-factor. The Stage 3 sizing
-is a warning here: a geometric cut of 1.46% of observations buys 0.81 points,
-so it is easy to buy R-meas with data loss and call it a fix. Report I/σ and
-CC½ alongside, every time.
+**Stage 4 — outlier rejection — shipped in CORRECT (`OUTLIER`, default ON).**
+Iterative leave-one-out `|I − Ī| / σ > 3` sets FLAG bit 128; intensities are
+unchanged so Aimless still sees unmerged batches. Measured on the
+Stage-1-scaled thaumatin list (λ=25):
+
+| Case | obs | R-meas | I/σ | CC½ | shell-1 | Chi²~ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| neither | 1,382,917 | 23.74% | 7.00 | 99.21% | 17.91% | 1333 |
+| cusp only | 1,362,673 | 22.93% | 6.83 | 99.28% | 11.16% | 1027 |
+| `|z|>3` only | 1,370,522 | **21.47%** | 6.96 | **99.57%** | **3.72%** | **1.43** |
+| both | 1,353,919 | 21.39% | 6.83 | 99.57% | 3.71% | 1.44 |
+
+So Stage 4 closes ~2.3 overall R-meas points and collapses the inner-shell
+Chi² claim; the geometric cusp cut remains non-additive. The remaining
+~6.9 points to XDS CORRECT 14.6% are Phase 3 (integration model). Always
+log **nrej + before/after I/σ + CC½** with the R-meas win.
 
 **Stage 0 — the partiality test — DONE 2026-12-04. §3.8 is ruled out.**
 The suspected 2× double-count cannot occur: the 1/FRACTIONCALC scaling at
@@ -501,9 +511,8 @@ and per-image traversal already exist and are tested.
 
 Measured outcome: Stage 0 an afternoon, Stage 1 days and worth −7.7 points,
 Stage 2 a day and worth nothing (a trustworthy negative), Stage 3 **sized in
-an afternoon and not built** — which is the cheapest possible outcome for it
-and the reason sizing came first. Phase 2 is therefore essentially complete
-at −7.7 points of the 9.1-point gap's first tranche, well short of the
-"weeks" estimate. The remaining work is Stage 4 (outlier rejection) and
-Phase 3 (integration model, including the cusp), and the honest position is
-that **scaling has given what it is going to give** on this dataset.
+an afternoon and not built**, Stage 4 **shipped** and worth −2.3 overall
+R-meas points (and collapses inner-shell Chi²). Phase 2 is complete on this
+dataset: scaling + outlier rejection take 31.6% → 21.5%. The remaining
+~6.9 points to XDS 14.6% are Phase 3 (SIGMAB/SIGMAR, box/aperture, cusp as
+integration).

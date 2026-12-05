@@ -2,6 +2,7 @@
 
 #include "mosflm/crystal/MtzAdapter.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -16,7 +17,9 @@ struct PartialSummationSettings {
     double flag_min_fraction{0.2};
     /// Slices below this fraction (beyond the ±3σ core) are left out of the
     /// summed intensity but still used for the observed φ statistics.
-    double core_min_fraction{1e-3};
+    /// 0.02 drops weak rocking tails that add noise at mid/high-res
+    /// (was 1e-3 ≈ keep almost everything).
+    double core_min_fraction{0.02};
 };
 
 /// MOSFLM-style partials summation of rocking-curve slices.
@@ -47,6 +50,31 @@ struct RockingWidthFit {
     /// Reflections whose core contributed to the median.
     std::size_t n_reflections{};
 };
+
+/// One AUTOSIGMA MOSAIC update toward a fitted σ_M.
+///
+/// The first seed (``first_seed``) adopts the fit in one step so a
+/// provisional default is not a crawling bias. Later calls: faster fall
+/// than rise (gain 0.7 down / 0.35 up) with a tight +0.015° upward cap so
+/// mid-sweep inflation cannot walk MOSAIC away from a stable estimate.
+[[nodiscard]] inline double mosaic_step_toward_fit(
+    double current_deg, double fit_deg, bool first_seed
+) {
+    if (first_seed) {
+        return std::clamp(fit_deg, 0.02, 2.0);
+    }
+    const double delta = fit_deg - current_deg;
+    const double gain = delta < 0.0 ? 0.7 : 0.35;
+    const double step = std::clamp(gain * delta, -0.25, 0.015);
+    return std::clamp(current_deg + step, 0.02, 2.0);
+}
+
+/// Blend a new rocking-width fit into a running EMA (α = 0.3).
+[[nodiscard]] inline double mosaic_fit_ema_update(
+    double ema_deg, double fit_deg, bool ema_set
+) {
+    return ema_set ? 0.7 * ema_deg + 0.3 * fit_deg : fit_deg;
+}
 
 /// Estimate σ_M from the core of each strong reflection's rocking curve.
 ///

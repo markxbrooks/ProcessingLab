@@ -72,26 +72,47 @@ struct RotationAxisLine {
     }
 };
 
-/// Fraction of a spot's flux a peak box encloses, by distance from the
-/// rotation axis.
+/// Fraction of a spot's flux a peak box encloses over the detector.
 ///
 /// Spots have long, faint tails along the rotation direction (76c1b: a
 /// σ ≈ 1 px core with tails to ±10 px), longer the further they are from the
 /// axis, which a box sized for precision cuts off. Dividing by the enclosed
 /// fraction measured on strong spots (an aperture correction) restores that
 /// flux without enlarging the box, which would add background noise.
+///
+/// Prefer a 2D detector grid (``n_bins_x`` × ``n_bins_y``); a 1×N layout is
+/// the older radial binning by distance from the rotation axis.
 struct ApertureMap {
     RotationAxisLine axis;
-    double max_distance{1.0};  ///< Distance covered by the bins (px).
+    double max_distance{1.0};  ///< Distance covered by radial bins (px).
     int half_box{0};  ///< The peak box the fractions are for.
-    /// Enclosed fraction per distance bin (equal widths from 0 to
-    /// ``max_distance``); bins with too few strong spots take ``overall``.
+    int n_bins_x{1};
+    int n_bins_y{1};
+    int detector_width{0};
+    int detector_height{0};
+    /// Enclosed fraction per cell (row-major ``iy * n_bins_x + ix``); cells
+    /// with too few strong spots take a neighbour or ``overall``.
     std::vector<double> fraction;
     std::vector<std::size_t> n_spots;
     double overall{1.0};
 
-    /// Fraction at pixel (``col``, ``row``), linear between bin centres.
+    /// Fraction at pixel (``col``, ``row``); bilinear on a 2D grid, or
+    /// linear along radial bins when ``n_bins_y == 1``.
     [[nodiscard]] double at(double col, double row) const;
+};
+
+/// Peak-box half-width by detector tile (from :class:`SpotExtentEstimator`).
+struct HalfBoxMap {
+    int n_bins_x{1};
+    int n_bins_y{1};
+    int detector_width{0};
+    int detector_height{0};
+    /// Row-major ``iy * n_bins_x + ix``; values are peak half-widths (px).
+    std::vector<int> half_box;
+    int fallback{3};
+
+    /// Half-box at pixel (``col``, ``row``); ``fallback`` if the map is empty.
+    [[nodiscard]] int at(double col, double row) const;
 };
 
 /// MOSFLM MEAS-inspired measurement-box / background / overlap controls.
@@ -106,6 +127,11 @@ struct MeasurementBoxSettings {
     double separation_y_mm{0.57};
     /// If >= 0, overrides the peak half-width derived from SEPARATION.
     int peak_half_px{-1};
+    /// Optional per-region peak half-width; when set, each spot uses its
+    /// detector tile (``peak_half_px`` is the global fallback).
+    std::optional<HalfBoxMap> half_box_map{};
+    /// Detector gain for counting-stats variance (INIT-lite / header).
+    double detector_gain{1.0};
     /// Background rim thickness outside the peak square (pixels).
     int bg_rim_px{2};
     /// Iterative background outlier clip on plane residuals; 0 disables.
@@ -173,6 +199,10 @@ struct SpotExtent {
     std::size_t n_spots{0};
     /// Peak-box half-width to integrate with: ⌈2·mean(σ)⌉ + 1 px.
     int half_box{0};
+    /// Largest regional half-box (detector-corner σ); 0 if no grid.
+    int half_box_max{0};
+    /// Largest regional mean(σ) in px; 0 if no grid.
+    double sigma_max{0.0};
 };
 
 /**
@@ -232,11 +262,21 @@ public:
     [[nodiscard]] std::optional<SpotExtent> result() const;
     /// Bin the spots by distance from this axis line (before :meth:`add`), for :meth:`aperture`.
     void set_axis(const RotationAxisLine& axis, int width, int height);
-    /// Fraction of the flux a ±``half_box`` box encloses, by distance from
-    /// the rotation axis; the total is the average spot summed to
-    /// ``window_half − 3`` px (the ring beyond is its background).
-    /// ``std::nullopt`` if too few strong spots or no axis was set.
+    /// Also bin spots onto an ``nx`` × ``ny`` detector grid for a 2D aperture
+    /// surface and regional σ (call after :meth:`set_axis`).
+    void set_grid(int nx, int ny, int width, int height);
+    /// Fraction of the flux a ±``half_box`` box encloses. Uses the 2D grid
+    /// when set, otherwise radial bins from the rotation axis. The total is
+    /// the average spot summed to ``window_half − 3`` px (the ring beyond is
+    /// its background). ``std::nullopt`` if too few strong spots.
     [[nodiscard]] std::optional<ApertureMap> aperture(int half_box) const;
+    /// Like :meth:`aperture`, but each detector tile uses its own peak
+    /// half-box so the correction matches per-spot integrate sizing.
+    [[nodiscard]] std::optional<ApertureMap> aperture(
+        const HalfBoxMap& half_boxes
+    ) const;
+    /// Peak half-box per detector tile (same grid as :meth:`set_grid`).
+    [[nodiscard]] std::optional<HalfBoxMap> half_box_map() const;
 
 private:
     struct Acc {
@@ -250,7 +290,12 @@ private:
     double threshold_frac_;
     std::size_t min_spots_;
     Acc all_;
-    std::vector<Acc> bins_;  ///< By distance from the rotation axis.
+    std::vector<Acc> bins_;  ///< Radial bins by distance from the axis.
+    std::vector<Acc> grid_;  ///< ``ny_ * nx_`` detector tiles.
+    int nx_{0};
+    int ny_{0};
+    int det_w_{0};
+    int det_h_{0};
     std::optional<RotationAxisLine> axis_;
     double max_distance_{1.0};
     [[nodiscard]] double enclosed_fraction(const Acc& acc, int half_box) const;

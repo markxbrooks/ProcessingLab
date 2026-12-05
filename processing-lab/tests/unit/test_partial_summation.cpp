@@ -91,6 +91,20 @@ int main() {
     // weights would give √((1.125 + 12·1.65²) / 112) = 0.550°.
     CHECK(close(rs[0].phi_obs_sd, 0.2608, 1e-3));
 
+    // AUTOSIGMA mosaic update: first seed jumps; later steps fall faster than
+    // they rise, with a tight upward cap against mid-sweep inflation.
+    {
+        using mosflm::diffraction::mosaic_step_toward_fit;
+        using mosflm::diffraction::mosaic_fit_ema_update;
+        CHECK(close(mosaic_step_toward_fit(0.15, 0.05, true), 0.05, 1e-9));
+        // Down: 0.7 × (−0.10) → 0.08.
+        CHECK(close(mosaic_step_toward_fit(0.15, 0.05, false), 0.08, 1e-9));
+        // Up: 0.35 × 0.10 = 0.035, capped at +0.015 → 0.065.
+        CHECK(close(mosaic_step_toward_fit(0.05, 0.15, false), 0.065, 1e-9));
+        CHECK(close(mosaic_fit_ema_update(0.0, 0.08, false), 0.08, 1e-9));
+        CHECK(close(mosaic_fit_ema_update(0.08, 0.12, true), 0.092, 1e-9));
+    }
+
     // σ_M from the core of each rocking curve, inside a fixed |ε| ≤ 1° cap.
     // ζ = 0.5, true σ_M = 0.40° so σφ = 0.80°. The same curves predicted at
     // two different σ_M (different slice widths) must return the same value.

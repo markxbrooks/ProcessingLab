@@ -127,7 +127,12 @@ PredictionResult predict_rocking(
     const double f1 = request.scan.phi_end_deg;
     const double fmid = 0.5 * (f0 + f1);
     // σ_M: standard deviation of ε = ζ Δφ (XDS REFLECTING_RANGE_E.S.D.).
+    // σ_D: beam-divergence e.s.d. (half of MOSFLM DIVH/DIVV full-angles).
+    // φ width combines both so the domain is not mosaicity-only when SIGMAB
+    // has been seeded from spot widths.
     const double sigma_m = std::max(st.mosaic_spread_deg, 1e-4);
+    const double sigma_d =
+        0.5 * std::max({st.divh_deg, st.divv_deg, 0.0});
     const double lambda = 1.0 / inv_lambda;
     const Eigen::Matrix3d& UB = request.orientation.ub();
     const Eigen::Vector3d axis(1.0, 0.0, 0.0);
@@ -188,13 +193,15 @@ PredictionResult predict_rocking(
                     if (zeta < std::max(st.min_zeta, 1e-6)) {
                         continue;
                     }
-                    const double sigma = sigma_m / zeta;
-                    // Measure beyond the ±3σ core (4σ + two frames) so the
-                    // observed φ spread used to estimate the rocking width is
-                    // not truncated by the model it is estimating; the extra
-                    // slices are excluded from the summed intensity.
+                    // σφ combines mosaicity (σ_M/ζ) and beam divergence so
+                    // the domain is not mosaicity-only when SIGMAB is set.
+                    const double sigma_m_phi = sigma_m / zeta;
+                    const double sigma = std::hypot(sigma_m_phi, sigma_d);
+                    // Predict only within the ±3σ core (+ one osc), not the
+                    // old 4σ+2·osc skirts that filled NEWALD with
+                    // background-only slices (thaumatin: ~9k → target ~4k).
                     const double osc = std::max(f1 - f0, 0.0);
-                    const double reach = 4.0 * sigma + 2.0 * osc;
+                    const double reach = 3.0 * sigma + osc;
                     if (phic + reach < f0 || phic - reach > f1) {
                         continue;
                     }
@@ -217,8 +224,10 @@ PredictionResult predict_rocking(
                     spot.k = k;
                     spot.l = l;
                     spot.phi_calc_deg = phic;
-                    spot.phi_begin_deg = phic - 3.0 * sigma;
-                    spot.phi_end_deg = phic + 3.0 * sigma;
+                    // Mosaicity-only ±3σ width for AUTOSIGMA ζ recovery;
+                    // divergence widens the on-frame fraction above.
+                    spot.phi_begin_deg = phic - 3.0 * sigma_m_phi;
+                    spot.phi_end_deg = phic + 3.0 * sigma_m_phi;
                     spot.fraction = frac;
                     spot.full = frac > 0.99;
                     spots.push_back(spot);

@@ -1,33 +1,63 @@
 # ProcessingLab — current status and critique
 
 **Date:** 2026-12-04
-**Repository state:** `main` @ 9d96424, clean working tree
+**Repository state:** `fix/sweep-refinement-residual-gate`; the Phase 3/4 +
+close-1.5Å + residual tranche and the review fixes below are committed together
+**Review:** `doc/critique_phase3_phase4.md` — independent review of this
+tranche (build/test state, two blocking defects, measured before/after)
 **Reference dataset:** thaumatin, Eiger 16M, 2400 × 0.15°, λ = 0.9795 Å, 200 mm
 **Evidence:** `~/Downloads/thaumatin_9_1-processinglab/session_20261029_055715` (ProcessingLab),
 `session_20261028_200001/03-integrate/xds` (XDS control),
-`session_20261028_200413/04-ccp4` (ProcessingLab + Pointless/Aimless)
+`session_20261028_200413/04-ccp4` (ProcessingLab + Pointless/Aimless),
+`session_20261204_phase3_phidomain` (Phase 3),
+`session_20261204_phase4_polish` (Phase 3 polish + Phase 4),
+`session_20261204_close15a` (honest σ + mid-res levers),
+`session_20261204_residual` (MOSAIC φ≥90 freeze, profile A/B, post-sweep cell)
 
 ---
 
 ## 1. Verdict
 
 ProcessingLab is a credible, well-structured spot-finding, indexing and
-integration engine. ~33 kLOC of C++20 across `processing-lab/src`, 77 test
-files / 85 registered CTest cases, real provenance tracking, and a working
+integration engine. ~33 kLOC of C++20 across `processing-lab/src`, 80 test
+files / 89 registered CTest cases, real provenance tracking, and a working
 XDS/Xia2/MOSFLM interoperability layer. Indexing is in good shape: the
 reference sweep indexes to tP with the correct cell, and block-level geometry
 refinement reaches 0.45–0.5 px positional RMS, which is as good as XDS's
 0.45–0.57 px.
 
-The weak link is everything that happens **after** a reflection's pixels have
-been summed. There is no scaling stage, no error model beyond raw counting
-statistics, and one active refinement bug that mis-integrates roughly a
-quarter of all frames. The headline 57.4% R-meas is not one problem; it is
-four, and they are separable and separately fixable.
+Phases 1–4, close-1.5Å, and the residual tranche are in. Headline
+SCALE+OUTLIER R-meas remains **18.5%** vs XDS **14.6%** (gap ≈ **3.9 pts**);
+the 1.49 Å shell is **+3.4** vs XDS (was +6.5 at Phase 3). Phase 4’s thin-σ
+/ 6.7% nrej regression stays fixed (nrej **1.08%**, I/σ **7.45**). Residual
+levers (delayed MOSAIC freeze, profile A/B, post-sweep cell) were measured
+and did not move the headline further on this set.
 
-The honest summary of where the project is: **integration geometry is close
-to XDS; integration *intensities* are not, and the correction stage does not
-exist yet.**
+**Reviewed 2026-12-04 — three qualifications on the above**
+(`doc/critique_phase3_phase4.md`):
+
+1. **The suite is 87/89, not green.** `run_modes` fails on a stale
+   `MOSAIC 0.15` literal (the seed deliberately moved to 0.05°);
+   `insulin_isi` fails at `med_I_ratio = 0.191` against a 0.3–5.0 gate. The
+   tranche also did not build until a mid-struct field insertion in
+   `ProcessPipeline.hpp` was reconciled with the positional `ProcessRequest`
+   initialiser in `test_cbf_process_compare.cpp`.
+2. **The 18.5% headline is not reproducible from this tree.** The MOSAIC
+   upward-freeze condition was changed after that run (φ≈15° → φ≥90°), and
+   SIGMAR drives NEWALD and partiality. It needs re-measuring on the committed
+   tree, reported *before* and *after* rejection.
+3. **The ≈1.5 Å attribution rests on a mismatched shell pair** — see the
+   caveat under the Phase 3 shell table. It may invert when rebinned.
+
+Two defects found in the new CORRECT modules are fixed in this commit: a
+leave-one-out variance omission that made the outlier threshold
+multiplicity-dependent and let the error model mistake a multiplicity factor
+for a σ deficiency, and a `return 0;` in `test_outlier_rejection.cpp` that made
+every assertion in that file cosmetic.
+
+The honest summary: **geometry and CORRECT are close; the residual is
+mid/high-res intensity quality, though its attribution to ≈1.5 Å specifically
+is not yet established.**
 
 ---
 
@@ -203,78 +233,167 @@ APERTURE CORRECTION: 0.975 (136) 0.954 (241) 0.928 (200) 0.834 (27) 0.834 (0) 0.
 The SIGMA_XY table shows the width varies along the other detector axis too
 (1.96 / 1.47 / 1.67 at constant y), so a radial binning cannot capture it.
 
-### 3.5 Cause 4 — the reflecting-range model is too wide, and the report is stale
+### 3.5 Cause 4 — the reflecting-range model (Phase 3: largely fixed)
 
-| | ProcessingLab | XDS |
-| --- | --- | --- |
-| SIGMAB (beam divergence e.s.d.) | 0.0000° | 0.021–0.026° |
-| SIGMAR (reflecting range e.s.d.) | 0.1500° printed | 0.045–0.057° |
-| Crystal mosaicity | converges to 0.119° | 0.058–0.074° |
-| NEWALD per frame | 9,030–9,760 | ~4,100 |
-| NSTRONG per frame | 8,100–8,680 | ~140 |
-| NREJ per frame | 950–1,100 | 0–7 |
+| | Pre–Phase 3 | Phase 3 (measured) | XDS |
+| --- | --- | --- | --- |
+| SIGMAB (beam divergence e.s.d.) | 0.0000° | **0.015°** (from spot σ) | 0.021–0.026° |
+| SIGMAR (IMAGE column) | 0.1500° stale | **tracks MOSAIC** (~0.076°) | 0.045–0.057° |
+| Crystal mosaicity | stalled ~0.119° | **median ~0.074°** | 0.058–0.074° |
+| NEWALD per frame | 9,030–9,760 | **~4,900** | ~4,100 |
+| Predictions (full sweep) | 21.8 M | **11.7 M** | — |
 
-Three distinct problems here:
+Phase 3 changes (thaumatin 1–2400, `SCALE ON` + `OUTLIER ON`):
 
-1. **SIGMAB is structurally zero.** `sigmab` is non-zero only when
-   `state_.has_divergence` is set, which happens only if the user gives
-   `DIVERGENCE` (`ControlSession.cpp:2950-2953`). By default the reflecting
-   domain has no beam-divergence term at all.
-2. **SIGMAR is a reporting bug.** The per-frame columns print the initial
-   `mosaic_deg{0.15}` for all 2400 frames, because the local `sigmar` is
-   refreshed only in the `!state_.rocking_model` branch
-   (`ControlSession.cpp:3310`) and `rocking_model` defaults to `true`. The
-   model is in fact refining — the log shows `SIGMAR: 0.102 deg … MOSAIC
-   0.126→0.119` — the column just never reflects it. Anyone reading the log
-   is misled about what the integration actually used.
-3. **The refined value is still ~1.7× XDS's.** `estimate_rocking_width`
-   damps each step to 0.3×, clamps it to ±0.05° and stops when the change
-   drops below 0.005° (`ControlSession.cpp:1431-1445`), so it crawls from the
-   0.15° default to ~0.119° and halts well short of XDS's 0.058–0.074°. Note
-   that 0.15° is also exactly the oscillation width — a suspicious default
-   that happens to look plausible and so hides the problem.
+1. **SIGMAB seeded from spot widths** at measurement-box time
+   (`σ_px · pixel / distance`); DIVH/DIVV full-angles, IMAGE column = e.s.d.
+   Rocking σφ = hypot(σ_M/ζ, σ_D).
+2. **SIGMAR converges:** first AUTOSIGMA hit adopts the fit; later steps take
+   70% with a ±0.25° soft cap and a 0.001° stop. Provisional MOSAIC seed is
+   0.05° (not the oscillation width). IMAGE `sigmar`/`sigmab` refresh after
+   each update.
+3. **φ-domain retune:** prediction reach tightened from `4σ+2·osc` to
+   `3σ+osc`; mosaicity-only ±3σ written to `phi_begin`/`phi_end` so
+   AUTOSIGMA ζ recovery is not biased by σ_D. NEWALD 9.1k → 4.9k.
+4. **Box / aperture:** first-chunk probe (not 10 frames); regional σ on a
+   3×3 grid can enlarge the box; aperture is a 2D detector surface.
 
-The 2.2× excess in NEWALD per frame is the direct consequence: a φ domain
-~2.5–3× too wide means each reflection is predicted on ~2.5–3× more frames
-than contain signal. Extra background-only slices in a rocking-curve sum add
-noise and background-plane error without adding signal, and they make the
-partiality fractions wrong.
+**Measured CORRECT R-meas** (after SCALE+OUTLIER): **19.5%** (was 21.7%
+in-product Stage 4; XDS 14.6%). I/σ 7.25, CC½ 99.7%, block xy RMS ~0.44 px.
 
-### 3.6 Cause 5 — the σ model is counting statistics only
+**Shell gap vs XDS** (working baseline = close-1.5Å / residual CORRECT,
+identical headline; bins differ slightly — nearest shell shown):
 
-`MeasurementBox.cpp:913-920`:
+| d_limit (PL / XDS) | PL R-meas | XDS R-meas | Δ |
+| --- | ---: | ---: | ---: |
+| 9.99 / — | 3.8% | — | low-res healthy |
+| 3.44 / 3.42 | 5.3% | 5.3% | 0.0 |
+| 2.59 / 2.44 | 8.8% | 9.1% | −0.3 |
+| 2.08 / 1.99 | 15.3% | 16.2% | −0.9 |
+| 1.74 / 1.73 | 27.2% | 28.6% | −1.4 |
+| **1.49 / 1.55** | **53.1%** | **49.7%** | **+3.4** |
+| 1.31 / 1.31 | 79.8% | 104.6% | −24.8 (weak) |
+| 1.16 / 1.15 | 94.4% | 127.5% | −33.1 (weak) |
+| **total** | **18.5%** | **14.6%** | **+3.9** |
 
-```
-var = |peak_sum| + (n_peak² / n_bg) · |bg_under_peak / n_peak|
-sigma = sqrt(max(var, 1.0))
-```
+(Phase 3 table had total **19.5%** / 1.49 Å **+6.6**; that is historical.)
 
-No gain, no intensity-proportional term. XDS's final model for this dataset
-is `σ² = 4.0 · [var_counting + 1.0e-4 · I²]`. The consequences are visible:
+> **Caveat — the headline row is the worst-matched pair in the table.** The
+> `1.49 / 1.55` row compares PL at *higher* resolution than XDS, and R-meas
+> rises very steeply there (XDS: 49.7% at 1.55 Å → 104.6% at 1.31 Å).
+> Interpolating XDS to 1.49 Å gives ≈ **63%**, against PL's 53.1% — on which
+> reading PL is ~10 points *ahead*, not 3.4 behind. Only the `3.44/3.42`,
+> `1.74/1.73` and `1.31/1.31` rows have closely matched edges. The 1.31 and
+> 1.16 Å rows are shells where XDS R-meas exceeds 100% and PL's I/σ is ≈0.1;
+> their Δ is not meaningful. `compute_data_quality` takes `dmax/dmin/n_shells`
+> — rebin to XDS's own limits before doing further ≈1.5 Å work.
+
+**Phase 3 polish** (`session_20261204_phase4_polish`, with Phase 4):
+EMA + asymmetric MOSAIC; SIGMAB ×1.6 → **0.024°**; regional map wired
+(then still uniform 7×7). MOSAIC climbed late; NEWALD ~5.3k. Headline
+**18.9%** was partly outlier-inflated (nrej **6.7%**, I/σ **12** before
+error-model `a`) — before-outlier R-meas **22.9%** was *worse* than Phase 3
+**21.5%**.
+
+**Close-1.5Å tranche** (`session_20261204_close15a`):
+
+| | Phase 3 | Phase 4 polish | Close 1.5Å | XDS |
+| --- | ---: | ---: | ---: | ---: |
+| R-meas (SCALE+OUTLIER) | 19.5% | 18.9% | **18.5%** | 14.6% |
+| nrej | 0.91% | 6.71% | **1.08%** | — |
+| I/σ after outlier | 7.25 | 12.09 | **7.45** | 7.99 |
+| 1.49 Å R-meas | 56.3% | 56.2% | **53.1%** | 49.7% |
+| NEWALD median | ~4.9k | ~5.3k | **~4.6k** | ~4.1k |
+| SIGMAR / MOSAIC | ~0.074° | ~0.085° climb | **0.067° frozen** | 0.045–0.057° |
+
+Diagnosis: gain floor ≥1 restores honest σ; aperture 1/f capped at 2×;
+5×5 `HalfBoxMap` now **[5..7]**; `core_min_fraction` 0.02; upward MOSAIC
+frozen once block xy RMS ≤0.55 for 3 blocks (here from φ≈15°). Error model
+**a=1.164, b=0**, Chi² total **1.22** — **superseded**: that fit omitted the
+leave-one-out mean's variance, so `a` was absorbing a multiplicity factor.
+Corrected, the same fit on the Stage-1-scaled list gives **a = 0.85,
+b = 1.78e-3** (see §3.6).
+
+Early PROCESS shell-1 R-meas with few mates is noisy (~13%); post-CORRECT
+shell-1 **3.8%** is healthy. **That does not retire the 8.7% floor**, though:
+the identical 3.75% follows from `|z|>3` rejection alone on the *unmodified*
+binary, so it is attributable to rejection rather than to Phase 3; and the
+floor was defined on a 25-frame wedge, where multiplicity is too low for
+mate-based rejection to operate at all.
+
+ORGX mapping unit-tested: PL `beam_mm/pixel_mm` matches XDS.INP ORGX/ORGY
+when BEAM is shared; the old ~21×24 px story was the PROCESS REEK margin,
+not a beam bug.
+
+**Residual tranche** (`session_20261204_residual`):
+
+| | Close 1.5Å | Residual | XDS |
+| --- | ---: | ---: | ---: |
+| R-meas (SCALE+OUTLIER) | **18.5%** | **18.5%** | 14.6% |
+| 1.49 Å R-meas | **53.1%** | **53.1%** | 49.7% |
+| nrej / I/σ | 1.08% / 7.45 | 1.08% / 7.45 | — / 7.99 |
+| MOSAIC freeze φ | ≈15° | **≈101°** | — |
+| MOSAIC / SIGMAR | 0.067° | **0.068°** | 0.045–0.057° |
+| NEWALD (late) | ~4.6k | **~4.66k** | ~4.1k |
+
+1.49 Å covariates (close-1.5Å MTZ mates): mean FRACTIONCALC ≈ **1.00**
+(frac&lt;0.5 ≈ 0%); mean rocking width ≈ **0.61°**; mean detector radius
+≈ **1912 px**; mean \|IPR−I\|/\|I\| ≈ **0.43** (profile vs summation disagree
+strongly). Aperture enclosed fraction on the 5×5 map sits **0.87–0.98**,
+not on the 0.5 apply-cap — no floor raise.
+
+Obs-count gap is **not** a mid-res deficit: PL total accepted ≈ **1.37 M**
+vs XDS ≈ **1.50 M** (~9% fewer overall), but the 1.49/1.55 Å shell has
+**more** PL obs than XDS (bins differ; PL packs more into the outer shells).
+The R-meas gap is intensity quality, not missing predictions.
+
+Profile A/B (frames 1–400, `INTENSITY PROFILE|SUMMATION`): summation
+**16.5%** R-meas / I/σ **2.68** vs profile **17.0%** / **1.46** — keep
+summation as stored I. CONTROL keyword `INTENSITY` selects the path;
+default unchanged.
+
+MOSAIC: upward freeze requires φ ≳ **90°** (plus good-xy or φ≥180°);
+downward updates always allowed. Freeze now at φ≈101° rather than ~15°,
+but SIGMAR still settles ~**0.068°** (above the soft 0.050–0.060° target);
+NEWALD did not drop into the XDS ~4.1k band.
+
+Post-sweep cell + reintegrate: after PROCESS, one Sweep-scope refine;
+reintegrate only if \|Δcell\| ≥ **0.05 Å**. On thaumatin the block cell is
+already **57.938 Å** (XDS 57.929); smoke run logs
+`REINTEGRATE: skipped (… |Δcell|=0.014 Å; block cell already stable)`.
+Gap still ≥2.5 pts, but the cell lever has nothing left to move here.
+
+### 3.6 Cause 5 — the σ model (Phase 4: largely addressed)
+
+`MeasurementBox` now folds detector gain into the counting variance
+(`g·|peak|` + background term). CORRECT fits
+`σ'² = a(σ² + b·I²)` against leave-one-out symmetry-mate scatter and
+rewrites SIGI. XDS's final model for this dataset was
+`σ² = 4.0 · [var_counting + 1.0e-4 · I²]`. Historical consequences
+(pre–Phase 4):
 
 - ProcessingLab reports R_exp = 3.7% in the 9.99 Å shell. XDS reports 5.3% at
   3.42 Å. ProcessingLab's σ are smaller than XDS's where the data are strong.
 - Aimless, run on the ProcessingLab MTZ, reports **Chi² = 75.08** in its 9 Å
-  shell — the observed scatter is ~8.7× what the σ claim. Aimless's own
-  SDCORRECTION then fixes it (overall Chi² 0.95), which is why the scaled
-  numbers look reasonable.
+  shell. That figure is **mostly outlier-driven, not a uniform σ failure**.
+  On the Stage-1-scaled list, leave-one-out mean ``(I−Ī)²/σ²`` in the inner
+  shell is ~1333 with no rejection, ~1027 after a geometric cusp cut, and
+  **1.43 after `|z|>3` alone** (1.44 with both). Aimless's SDCORRECTION then
+  brings overall Chi² to ~0.95 on the uncleaned file, which is why scaled
+  numbers look reasonable even before Stage 4.
 
-This does not inflate R_obs, but it makes R_exp useless as a reference and
-denies any downstream weighting scheme a usable error estimate.
+This still makes raw R_exp a poor reference until outliers are flagged or the
+σ model is broadened, and it denies any downstream weighting scheme a usable
+error estimate on the uncleaned list.
 
-### 3.7 A latent correctness trap (not currently firing)
+### 3.7 LP conventions — **reconciled**
 
-`LpCorrection.hpp` exposes two functions with **opposite conventions**:
-`lp_factor` returns L·P and `apply_lp_inplace` *multiplies* I by it, while
-`rotation_lp_correction` returns (1/L)/P and is also multiplied. They cannot
-both be right; they differ by (L·P)². The live PROCESS path is safe —
-`ControlSession.cpp:2444-2445` sets `apply_lp = false, rotation_lp = true`,
-and `StandardProfile.cpp:212` defensively zeroes `apply_lp` for its
-measurement pass. But `ProcessPipeline::default_settings` sets
-`apply_lp = true` (`ProcessPipeline.cpp:823`), and the C API
-`mosflm_lp_factor` exports the multiply-by-L·P form. Any new call site that
-picks the wrong one will be wrong by a large, smoothly varying,
-resolution-dependent factor — the hardest kind of error to spot.
+Public split is now explicit: `lp_factor` = physical L·P (store in MTZ);
+`apply_lp_inplace` and `rotation_lp_correction` both multiply raw I by the
+**correction** `1/(L·P)` (rotation form for PROCESS).
+`ProcessPipeline::default_settings` sets `apply_lp = false`,
+`rotation_lp = true` (same as `ControlSession`). Still-image / C API paths
+that set `apply_lp` get the correction direction.
 
 ### 3.8 Partiality scaling followed by summation — **RULED OUT 2026-12-04**
 
@@ -347,7 +466,7 @@ that was never comparable.
 4. Add the wedge-vs-sweep R-meas pair to the run summary.
 
 **Expected:** no change in the data; the reported comparison becomes 19.4% vs
-14.6% instead of 57.4% vs 14.6%.
+14.6% instead of 57.7% vs 14.6%.
 
 ### Phase 1 — fix the sweep refinement bug — **DONE 2026-12-04**
 
@@ -394,11 +513,12 @@ drift pool, limit 1.5 px: ok=0 reason="residual 3.846366 px exceeds the acceptan
 clean pool, limit 1.5 px: rms 0.41 (moved 7.49 px) ok=1
 ```
 
-**Still to do from this phase:** the wide-φ cell refinement is now simply off
-rather than relocated. Doing it properly means refining the pooled cell after
-the sweep completes and **reintegrating** with the result, which belongs with
-Phase 2/3. It is not a regression — on this dataset the sweep fit was
-degrading the cell, not improving it.
+**Post-sweep cell (residual tranche):** live Sweep refine stays off during
+streaming. After PROCESS finishes, one pooled Sweep-scope refine runs; a
+full reintegrate fires only if \|Δcell\| ≥ 0.05 Å. On thaumatin the block
+cell already matches XDS, so reintegrate is skipped — confirming the Phase 1
+note that live sweep updates were degrading geometry rather than improving
+the cell.
 
 **Measured 2026-12-04**, reprocessing the same sweep from the same `XPARM.XDS`
 with only the code changed (`session_20261204_sweepfix/03-integrate-full`).
@@ -497,68 +617,72 @@ truncated spots outright. §5's ranking below is corrected accordingly.
    this crystal" was right about the *physics* and wrong about the *remedy* —
    it is big, and Stage 1 already took it.
 3. **Outlier rejection** on symmetry mates once a scale exists — it is
-   meaningless before. Now the leading remaining candidate.
-4. While here, add the **partiality unit test** flagged in §3.8: integrate a
-   synthetic reflection spanning 1, 2 and 3 frames and assert the summed
-   intensity is the same in all three cases. This is a 30-line test that
-   either rules out a 2× bug or finds one.
+   meaningless before. Now the leading remaining candidate and **next to
+   ship** (leave-one-out `|z|>3`). A geometric cusp cut is **not** additive
+   with this and is demoted to Phase 3.
+4. ~~While here, add the **partiality unit test** flagged in §3.8~~ **done**
+   (`test_partial_summation.cpp`); §3.8 ruled out.
 
 **Expected:** full-sweep unscaled R-meas falls from 57.7% toward the
 wedge-level floor. On this dataset that means roughly 57.7% → 20–25%.
 **Measure:** full-sweep R-meas minus 25-frame-wedge R-meas should approach
 zero.
 
-### Phase 3 — the integration model (weeks; the remaining ~2×)
+### Phase 3 — the integration model ✓ (measured)
 
-This is the residual after scaling: PL+Aimless 10.0% inner-shell R-meas
-against XDS's 5.3%.
+After Stage 1 + Stage 4 the in-product CORRECT R-meas was **21.7%**
+(harness 21.5%) against XDS **14.6%**. Phase 3 shipped:
 
-1. **Size the measurement box from the integration-time statistic**, not the
-   10-frame pre-pass (§3.4). Converge it once, per detector region, then fix
-   it. A box of ±(2σ + 1) with σ taken from the right distribution would be
-   11×11 in the detector corners rather than 7×7 everywhere.
-2. **Make the aperture correction two-dimensional** — a surface over the
-   detector, not six radial bins with two of them empty.
-3. **Refine SIGMAB** instead of defaulting it to zero, and let the reflecting
-   range converge properly: remove or widen the ±0.05° clamp and the 0.005°
-   stopping rule, and seed the mosaicity from the observed rocking widths
-   rather than from the oscillation width. Target XDS's 0.021–0.026° /
-   0.045–0.057°.
-4. **Retune the φ domain** once SIGMAR is right; NEWALD per frame should fall
-   from ~9,000 toward ~4,100 and each rocking curve should stop carrying
-   background-only slices.
-5. **Reconcile the LP conventions** (§3.7): one function, one direction, the
-   other deleted or renamed to make its direction explicit.
+| Step | Change | Result (thaumatin 1–2400) |
+| --- | --- | --- |
+| 0 | E2e `SCALE ON` + `OUTLIER ON` | R-meas **21.7%** (shell-1 3.8%) |
+| 1–2 | SIGMAR clamps + SIGMAB from spots | → **20.3%**; SIGMAB 0.015°; NEWALD ~8.3k |
+| 3 | φ reach `3σ+osc`; mosaicity-only width | → **19.5%**; NEWALD **~4.9k**; preds 11.7 M |
+| 4 | First-chunk box + 3×3 aperture grid | aperture 2D; box still 7×7 on this set |
 
-**Expected:** inner-shell R-meas from ~10% toward ~6%; I/σ should rise
-materially, since this phase is mostly about not throwing away flux.
+**Phase 3 polish (same tranche as Phase 4):** EMA + asymmetric MOSAIC
+steps; SIGMAB ×1.6 → 0.024°; per-spot `HalfBoxMap` at integrate time
+(thaumatin still logs `3×3 half-box map [7..7 px]`); LP trap closed (§3.7).
 
-### Phase 4 — the error model and the correction stage proper (weeks)
+**Measured:** R-meas **21.7% → 19.5%** (Phase 3) → **18.9%** (Phase 4,
+outlier-inflated) → **18.5%** (close-1.5Å, honest σ). Gap ≈ **3.9 pts**;
+1.49 Å Δ **+3.4** (was +6.5).
 
-1. **Gain** from the detector header (or fitted from background variance),
-   and a fitted two-parameter error model σ'² = a(σ² + b·I²) refined per
-   resolution shell against symmetry-mate scatter.
-2. **Report Chi² by shell** so the error model's health is visible without
-   running Aimless.
-3. **Polarization.** `polarization_fraction` defaults to 0 and nothing sets
-   it from the beamline; `rotation_lp_correction` clamps it to ≥ 0.5, so a
-   98%-polarized synchrotron beam is treated as unpolarized. At 2θ = 38° that
-   is a ±25% azimuth-dependent error. XDS also integrates unpolarized and
-   applies polarization in CORRECT, so this belongs with the correction
-   stage, not with integration.
-4. **Resolve the beam-centre convention gap.** The earlier critique found a
-   21 × 24 px difference against XDS's ORGX/ORGY. Either it is a convention
-   mismatch, in which case document and test the mapping, or it is real, in
-   which case it matters: at 1.16 Å a 0.1% cell error already displaces
-   predictions by ~3 px, which is the whole box half-width.
+### Phase 4 — the error model ✓ (measured; σ honesty fixed in close-1.5Å)
 
-**Expected:** R_exp becomes meaningful, Chi² approaches 1 per shell, and the
-scaled statistics stop depending on Aimless's SDCORRECTION to rescue them.
+Shipped on thaumatin; honest-σ follow-up in `session_20261204_close15a`:
+
+1. **Gain in variance** with **floor ≥ 1.0** (blank estimate may not thin
+   counting σ). Bg-reject still tightens when estimated gain > 1.5.
+2. **Two-parameter model** after SCALE+OUTLIER. The close-1.5Å fit reported
+   **a = 1.164, b = 0**, mean Chi² **1.22**, but omitted the variance of the
+   leave-one-out mean, so `a` absorbed the ~`n/(n−1)` multiplicity factor and
+   `b` was left with nothing to explain. Corrected: **a = 0.85,
+   b = 1.78e-3** — σ is if anything slightly *conservative* after scaling and
+   rejection, and an intensity-proportional term does exist. Note `b` pins at
+   `b_max = 1e-2` on the un-rejected list, which the fit should report rather
+   than return; and `a` is still estimated as a ratio of means against an
+   unbinned objective, which is not the standard method (`critique` §D5).
+3. **Chi²-by-shell** logged; mid shells ~1.0–1.3; shell-1 still hot.
+4. **Polarization** 0.98 in PROCESS (unchanged).
+5. **ORGX:** unit test proves PL `beam/pixel` ≡ XDS.INP ORGX when BEAM
+   matches; no geometry fix required.
+
+**Also in close-1.5Å:** aperture 1/f capped at 2×; 5×5 HalfBoxMap **[5..7]**;
+`core_min_fraction` 0.02; MOSAIC upward freeze (xy RMS ≤0.55); NEWALD ~4.6k;
+preds 11.1 M.
+
+**Residual tranche (measured, no further R-meas move):** φ ≳ 90° before
+upward MOSAIC freeze + always-allow downward; `INTENSITY PROFILE|SUMMATION`
+A/B (keep summation); obs-by-shell shows no mid-res deficit; post-sweep
+cell refine with conditional reintegrate (skipped here). Headline stays
+**18.5%**; MOSAIC **0.068°** still above XDS band.
 
 ### Phase 5 — infrastructure (ongoing, start now)
 
-1. **The test suite now builds and passes — 85/85, in 68 s** (verified
-   2026-12-04). This supersedes the earlier finding that it would not build at
+1. **The suite builds and runs 89 cases in 68 s; 87 pass** (verified
+   2026-12-04 on a clean build — `run_modes` and `insulin_isi` fail, see §1).
+   This supersedes the earlier finding that it would not build at
    all: that was three separate environment faults, not a code problem. The
    Xcode licence had not been accepted; then once it was, 7 Fortran-linked
    targets failed to *build* because Homebrew GCC 15.1.0 passed
@@ -597,19 +721,18 @@ scaled statistics stop depending on Aimless's SDCORRECTION to rescue them.
 | ~~No per-frame scale~~ **done, Stage 1** | 2 ✓ | **measured: R-meas 31.6% → 23.9%** full sweep; mean \|K−1\| 0.187 vs XDS's 0.191 |
 | ~~No decay~~ **measured, absent** | 2 ✓ | B = 0.23 Å² over the full sweep; no shell moves >0.02 points. Ships off |
 | ~~No absorption surface~~ **ruled out** | 2 ✓ | within-frame term is 0.3% (k=1 harmonic); the φ-dependent part is already in K_i |
-| Rotation-axis (Lorentz/cusp) residual | 3 | **measured: 1.46% of obs carry 3.4× the scatter**; worth 0.8 points overall and 6.8 in the 9.98 Å shell |
-| No outlier rejection | 4 | now the leading unexplained term: ~8 of the 9.1-point gap to XDS |
+| Rotation-axis (Lorentz/cusp) residual | 3 | **measured: 1.46% of obs, 3.4× scatter**; geometric cut ~0.8 pts / 6.8 in 9.98 Å — **largely subsumed by `|z|>3`** (additivity: +0.17 pts, shell-1 flat). Phase 3 integration note, not a CORRECT rejector |
+| ~~No outlier rejection~~ **shipped (CORRECT `OUTLIER`, default ON)** | 4 ✓ | **measured on Stage-1-scaled list, post-LOO-fix: R-meas 23.74% → 21.61%** (≈**2.1 pts**); shell-1 17.91% → 3.75%; nrej **0.685%**; CC½ 99.21 → 99.57. Pre-fix figures (21.47%, nrej 0.903%) over-rejected 3,013 observations on a mis-calibrated threshold |
 | Peak box sized from the wrong σ; 1D aperture correction | 3 | up to 24% position-dependent flux loss |
-| Reflecting range ~2.5× too wide; SIGMAB = 0 | 3 | 2.2× excess predictions, wrong partialities |
-| σ from counting statistics only | 4 | R_exp unusable; Chi² = 75 at 9 Å |
+| ~~Reflecting range too wide; SIGMAB = 0~~ **Phase 3 ✓** | 3 ✓ | SIGMAB **0.024°**; MOSAIC **0.068°** (freeze φ≈101°); NEWALD **~4.66k**; R-meas → **18.5%** |
+| ~~σ from counting statistics only~~ **Phase 4 ✓** | 4 ✓ | Gain ≥1; corrected fit **`a=0.85, b=1.78e-3`** (the reported `a=1.164, b=0` was a leave-one-out artefact); nrej **0.685%**; 1.49 Å Δ **+3.4** but see the shell-binning caveat in §3.5 |
+| Mid-res intensity / profile vs sum | residual | Obs gap not mid-res; profile A/B worse I/σ; aperture not on 0.5 floor; R-meas unchanged |
+| ~~Post-sweep cell + reintegrate~~ **wired** | residual ✓ | Runs after PROCESS; skipped on thaumatin (\|Δcell\|=0.014 Å) |
 | Unscaled vs scaled comparison | 0 | 57.7% vs 19.4% is a reporting artefact |
 
-The first row is now measured rather than estimated, and it moved to the top:
-the pre-fix ranking put the scale model first, which the reprocess disproved
-for the overall statistic.
-
-Phase 1 is done. Phase 0 is days of work. Phase 2 is the real engineering.
-Phases 3 and 4 are what close the last factor of two.
+Phase 1–4 + close-1.5Å + residual are measured. Headline **18.5%** (XDS
+14.6%); leftover ~3.9 pts still at ≈1.5 Å (profile/flux model, not
+prediction count or cell). Phase 5 CI remains non-blocking.
 
 ---
 
@@ -645,9 +768,11 @@ Phases 3 and 4 are what close the last factor of two.
   `bin/ProcessingLab` has been rebuilt from `processing-lab/build` and links
   `libhdf5.320.dylib`; the in-repo and scratch trees produce a byte-identical
   binary.
-- **All 85 tests pass** (`ctest -j4`, 68 s, zero failures), with every target
-  building. This replaces the earlier note that 7 Fortran-linked tests could
-  not build: the GCC 15.1.0 → 16.2.0 upgrade that broke the HDF5 ABI also
+- **87 of 89 tests pass** (`ctest -j8`, 68 s, on a build verified by `make`'s
+  own exit status rather than a pipe's). `run_modes` and `insulin_isi` fail;
+  both are defects of the Phase 3/4 tranche, analysed in
+  `doc/critique_phase3_phase4.md` §2. This replaces the earlier note that 7
+  Fortran-linked tests could not build: the GCC 15.1.0 → 16.2.0 upgrade that broke the HDF5 ABI also
   fixed the `-mmacosx-version-min=18.0` flag mismatch that was blocking them.
   `positional_refinement` — the test covering the Phase 1 change — passes, as
   do `hdf5_reader`, `cbf_image_reader`, `smv_image_reader`, `image_io` and

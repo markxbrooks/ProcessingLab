@@ -8,7 +8,16 @@ namespace mosflm::diffraction {
 
 /// Lorentz–polarization helpers for intensity scaling.
 ///
-/// Single source of truth for the C ABI ``mosflm_lp_factor`` and integrators.
+/// Two complementary quantities (do not confuse them):
+///
+/// 1. **Physical factor** :func:`lp_factor` = L·P (still-image form). Store it
+///    in the MTZ LP column; never multiply raw I by this to "correct".
+/// 2. **Correction** (multiply raw I by it): :func:`rotation_lp_correction`
+///    for rotation data, or ``1 / lp_factor`` via :func:`apply_lp_inplace`
+///    for the still-image path.
+///
+/// PROCESS uses (2) with :func:`rotation_lp_correction` only
+/// (``rotation_lp = true``, ``apply_lp = false``).
 ///
 /// Unpolarized (``polarization_fraction == 0``):
 /// ``P = (1 + cos² 2θ) / 2``, ``L = 1 / |sin 2θ|``.
@@ -26,7 +35,8 @@ namespace mosflm::diffraction {
     double polarization_fraction = 0.0
 );
 
-/// Scale ``intensity`` / ``sigma`` in place by ``lp_factor``.
+/// Still-image LP *correction*: multiply ``intensity`` / ``sigma`` by
+/// ``1 / lp_factor`` (same direction as :func:`rotation_lp_correction`).
 void apply_lp_inplace(
     const DetectorGeometry& detector,
     double x_mm,

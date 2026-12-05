@@ -100,9 +100,10 @@ struct ControlState {
     double beam_y_mm{94.7};
     double pixel_x_mm{0.0816};
     double pixel_y_mm{0.0816};
-    /// Default matches common fine-phi Eiger scans (≪ older 0.30°, which
-    /// forced FRACTIONCALC≈0.5 on 0.15° frames when MOSAIC was omitted).
-    double mosaic_deg{0.15};
+    /// Provisional seed until AUTOSIGMA / :func:`estimate_rocking_width`
+    /// replaces it from observed rocking widths. Kept well below a typical
+    /// fine-φ oscillation (0.15°) so the osc width is not mistaken for σ_M.
+    double mosaic_deg{0.05};
     /// Beam divergence full-angles (degrees); MOSFLM ``DIVERGENCE`` / DIVH,DIVV.
     /// Default 0 unless ``DIVERGENCE`` is set (matches known-indexed insulin).
     double divh_deg{0.0};
@@ -151,12 +152,28 @@ struct ControlState {
     /// Also refine a relative B against accumulated dose (CONTROL
     /// ``SCALE ON DECAY``). Off by default.
     bool scale_decay{false};
+    /// Flag leave-one-out symmetry-mate outliers in CORRECT (CONTROL
+    /// ``OUTLIER ON|OFF [z]``). On by default: sets FLAG bit 128; intensities
+    /// unchanged. Quality tables and Aimless both skip non-zero FLAG.
+    bool reject_outliers{true};
+    /// ``|I − Ī_loo| / σ`` cut for :member:`reject_outliers` (default 3).
+    double outlier_z_cut{3.0};
     /// Auto-estimate MOSAIC / DIVERGENCE from strong-spot widths.
     bool auto_sigma_msd{true};
     /// Rocking-curve prediction + partials summation in PROCESS (``ROCKING``).
     bool rocking_model{true};
     /// True once CONTROL ``MOSAIC`` was given (AUTOSIGMA then keeps it).
     bool mosaic_from_user{false};
+    /// Running EMA of :func:`fit_rocking_width` results (damp mid-sweep noise).
+    double mosaic_fit_ema_deg{0.0};
+    bool mosaic_fit_ema_set{false};
+    /// Last accepted block positional xy RMS (px); used to freeze upward
+    /// MOSAIC once geometry is already tight.
+    double last_block_xy_rms_px{0.0};
+    /// Consecutive block refines with xy RMS ≤ 0.55 px.
+    int good_xy_blocks{0};
+    /// φ covered so far in PROCESS (deg); upward MOSAIC freezes past ~180°.
+    double process_phi_covered_deg{0.0};
     /// Auto-write GXPARM.XDS after PROCESS (default ON). Override path with
     /// ``XPARMOUT``; disable with ``XPARMOUT OFF``.
     bool auto_gxparm{true};
@@ -227,6 +244,10 @@ struct ControlState {
     /// Peak half-width (px) measured from the strong spots at the start of
     /// PROCESS (MOSFLM/XDS-style); used when PEAKHALF is not set. 0 = none.
     int spot_peak_half_px{0};
+    /// Per-detector-tile peak half-box from the measurement-box probe.
+    std::optional<diffraction::HalfBoxMap> half_box_map;
+    /// Last INIT-lite gain used in measurement-box variance.
+    double detector_gain{1.0};
     /// Fraction of the spot flux that box encloses, by distance from the
     /// rotation axis, measured with it (aperture correction; ``APERTURE OFF``).
     std::optional<diffraction::ApertureMap> aperture;
@@ -244,6 +265,9 @@ struct ControlState {
     int nmasks_y{5};
     /// Opt-in Stage 2 post-refinement on PROCESS.
     bool enable_postrefinement{false};
+    /// Store profile-fitted I as primary intensity (CONTROL ``INTENSITY
+    /// PROFILE``). Default false = summation I, profile in IPR.
+    bool intensity_from_profile{false};
     /// Shoebox depth in φ (odd). ``PROFILE 3D`` uses this as nφ; default 5
     /// when PROFILE 3D is set and NADD was left at 1. 2D PROCESS ignores it.
     int nadd{1};

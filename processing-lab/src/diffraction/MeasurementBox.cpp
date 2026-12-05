@@ -531,6 +531,11 @@ void SpotExtentEstimator::add(
                 const int b = std::clamp(static_cast<int>(axis_->distance(pc, pr) / max_distance_ * nb), 0, nb - 1);
                 deposit(bins_[static_cast<std::size_t>(b)]);
             }
+            if (nx_ > 0 && ny_ > 0 && det_w_ > 0 && det_h_ > 0) {
+                const int ix = std::clamp(pc * nx_ / det_w_, 0, nx_ - 1);
+                const int iy = std::clamp(pr * ny_ / det_h_, 0, ny_ - 1);
+                deposit(grid_[static_cast<std::size_t>(iy * nx_ + ix)]);
+            }
         }
     }
 }
@@ -603,7 +608,26 @@ std::optional<SpotExtent> SpotExtentEstimator::extent_of(
 }
 
 std::optional<SpotExtent> SpotExtentEstimator::result() const {
-    return extent_of(all_, min_spots_);
+    auto out = extent_of(all_, min_spots_);
+    if (!out || grid_.empty()) {
+        return out;
+    }
+    // Regional σ: size the box for the worst tile (detector corners on
+    // thaumatin need ~11×11 while the beam-centre mean is 7×7).
+    out->half_box_max = out->half_box;
+    out->sigma_max = 0.5 * (out->sigma_x + out->sigma_y);
+    for (const auto& cell : grid_) {
+        const auto reg = extent_of(cell, std::max<std::size_t>(min_spots_ / 4, 4));
+        if (!reg) {
+            continue;
+        }
+        const double sig = 0.5 * (reg->sigma_x + reg->sigma_y);
+        if (sig > out->sigma_max) {
+            out->sigma_max = sig;
+            out->half_box_max = reg->half_box;
+        }
+    }
+    return out;
 }
 
 double SpotExtentEstimator::enclosed_fraction(const Acc& acc, int half_box) const {
@@ -622,34 +646,68 @@ double SpotExtentEstimator::enclosed_fraction(const Acc& acc, int half_box) cons
             }
         }
     }
-    return total > 0.0 ? std::clamp(box / total, 0.3, 1.0) : 1.0;
+    // Store the true enclosed fraction (tiny floor only for numerics). The
+    // intensity 1/f boost is capped at apply time in ProcessPipeline.
+    return total > 0.0 ? std::clamp(box / total, 0.05, 1.0) : 1.0;
 }
 
 void SpotExtentEstimator::set_axis(const RotationAxisLine& axis, int width, int height) {
     axis_ = axis;
     // The farthest a pixel can be from the axis line.
     max_distance_ = std::max({axis.distance(0, 0), axis.distance(width, height), 1.0});
+    det_w_ = width;
+    det_h_ = height;
+}
+
+void SpotExtentEstimator::set_grid(int nx, int ny, int width, int height) {
+    nx_ = std::max(nx, 1);
+    ny_ = std::max(ny, 1);
+    det_w_ = width;
+    det_h_ = height;
+    Acc blank;
+    blank.avg.assign(all_.avg.size(), 0.0);
+    blank.cnt.assign(all_.cnt.size(), 0.0);
+    grid_.assign(static_cast<std::size_t>(nx_ * ny_), blank);
 }
 
 std::optional<ApertureMap> SpotExtentEstimator::aperture(int half_box) const {
-    if (all_.n < min_spots_ || !axis_) {
+    if (all_.n < min_spots_) {
         return std::nullopt;
     }
     ApertureMap map;
-    map.axis = *axis_;
-    map.max_distance = max_distance_;
     map.half_box = half_box;
     map.overall = enclosed_fraction(all_, half_box);
+    map.detector_width = det_w_;
+    map.detector_height = det_h_;
+    if (axis_) {
+        map.axis = *axis_;
+        map.max_distance = max_distance_;
+    }
+    const bool use_grid = nx_ > 1 && ny_ > 1 && !grid_.empty();
+    if (!use_grid && !axis_) {
+        return std::nullopt;
+    }
+    const std::vector<Acc>& cells = use_grid ? grid_ : bins_;
+    if (use_grid) {
+        map.n_bins_x = nx_;
+        map.n_bins_y = ny_;
+    } else {
+        map.n_bins_x = static_cast<int>(bins_.size());
+        map.n_bins_y = 1;
+    }
+    const std::size_t min_cell =
+        use_grid ? std::max<std::size_t>(min_spots_ / 4, 4) : min_spots_;
     std::vector<int> measured;
-    for (std::size_t i = 0; i < bins_.size(); ++i) {
-        map.n_spots.push_back(bins_[i].n);
-        map.fraction.push_back(bins_[i].n >= min_spots_ ? enclosed_fraction(bins_[i], half_box) : -1.0);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        map.n_spots.push_back(cells[i].n);
+        map.fraction.push_back(
+            cells[i].n >= min_cell ? enclosed_fraction(cells[i], half_box) : -1.0
+        );
         if (map.fraction.back() >= 0.0) {
             measured.push_back(static_cast<int>(i));
         }
     }
-    // Bins without enough strong spots take the nearest measured bin's value
-    // (the trend with distance continues; the overall mean would jump back).
+    // Empty cells take the nearest measured neighbour (2D chessboard / 1D).
     for (std::size_t i = 0; i < map.fraction.size(); ++i) {
         if (map.fraction[i] >= 0.0) {
             continue;
@@ -658,10 +716,108 @@ std::optional<ApertureMap> SpotExtentEstimator::aperture(int half_box) const {
             map.fraction[i] = map.overall;
             continue;
         }
-        const int near = *std::min_element(measured.begin(), measured.end(), [&](int a, int b) {
-            return std::abs(a - static_cast<int>(i)) < std::abs(b - static_cast<int>(i));
-        });
+        const int ix = use_grid ? static_cast<int>(i) % nx_ : static_cast<int>(i);
+        const int iy = use_grid ? static_cast<int>(i) / nx_ : 0;
+        const int near = *std::min_element(
+            measured.begin(), measured.end(), [&](int a, int b) {
+                const int ax = use_grid ? a % nx_ : a;
+                const int ay = use_grid ? a / nx_ : 0;
+                const int bx = use_grid ? b % nx_ : b;
+                const int by = use_grid ? b / nx_ : 0;
+                const int da = std::abs(ax - ix) + std::abs(ay - iy);
+                const int db = std::abs(bx - ix) + std::abs(by - iy);
+                return da < db;
+            }
+        );
         map.fraction[i] = map.fraction[static_cast<std::size_t>(near)];
+    }
+    return map;
+}
+
+int HalfBoxMap::at(double col, double row) const {
+    if (half_box.empty() || n_bins_x < 1 || n_bins_y < 1 ||
+        detector_width < 1 || detector_height < 1) {
+        return fallback;
+    }
+    const int ix = std::clamp(
+        static_cast<int>(col) * n_bins_x / detector_width, 0, n_bins_x - 1
+    );
+    const int iy = std::clamp(
+        static_cast<int>(row) * n_bins_y / detector_height, 0, n_bins_y - 1
+    );
+    return half_box[static_cast<std::size_t>(iy * n_bins_x + ix)];
+}
+
+std::optional<HalfBoxMap> SpotExtentEstimator::half_box_map() const {
+    if (nx_ < 1 || ny_ < 1 || grid_.empty() || det_w_ < 1 || det_h_ < 1) {
+        return std::nullopt;
+    }
+    HalfBoxMap map;
+    map.n_bins_x = nx_;
+    map.n_bins_y = ny_;
+    map.detector_width = det_w_;
+    map.detector_height = det_h_;
+    if (const auto g = extent_of(all_, min_spots_)) {
+        map.fallback = std::clamp(g->half_box, 2, 14);
+    }
+    // Fewer spots per cell so corner tiles can diverge from the beam-centre
+    // 7×7 (thaumatin stayed uniform when min_cell was max(n/2, 8)).
+    const std::size_t min_cell = std::max<std::size_t>(min_spots_ / 4, 4);
+    std::vector<int> measured;
+    for (std::size_t i = 0; i < grid_.size(); ++i) {
+        const auto reg = extent_of(grid_[i], min_cell);
+        if (reg) {
+            map.half_box.push_back(std::clamp(reg->half_box, 2, 14));
+            measured.push_back(static_cast<int>(i));
+        } else {
+            map.half_box.push_back(-1);
+        }
+    }
+    for (std::size_t i = 0; i < map.half_box.size(); ++i) {
+        if (map.half_box[i] >= 0) {
+            continue;
+        }
+        if (measured.empty()) {
+            map.half_box[i] = map.fallback;
+            continue;
+        }
+        const int ix = static_cast<int>(i) % nx_;
+        const int iy = static_cast<int>(i) / nx_;
+        const int near = *std::min_element(
+            measured.begin(), measured.end(), [&](int a, int b) {
+                const int ax = a % nx_;
+                const int ay = a / nx_;
+                const int bx = b % nx_;
+                const int by = b / nx_;
+                return std::abs(ax - ix) + std::abs(ay - iy) <
+                       std::abs(bx - ix) + std::abs(by - iy);
+            }
+        );
+        map.half_box[i] = map.half_box[static_cast<std::size_t>(near)];
+    }
+    return map;
+}
+
+std::optional<ApertureMap> SpotExtentEstimator::aperture(
+    const HalfBoxMap& half_boxes
+) const {
+    if (all_.n < min_spots_ || half_boxes.half_box.empty()) {
+        return std::nullopt;
+    }
+    // Build with the fallback half first, then overwrite each tile's
+    // fraction using that tile's own peak box.
+    auto map = aperture(half_boxes.fallback);
+    if (!map || map->n_bins_x != half_boxes.n_bins_x ||
+        map->n_bins_y != half_boxes.n_bins_y || grid_.size() != half_boxes.half_box.size()) {
+        return map;
+    }
+    const std::size_t min_cell = std::max<std::size_t>(min_spots_ / 4, 4);
+    for (std::size_t i = 0; i < grid_.size(); ++i) {
+        if (grid_[i].n < min_cell) {
+            continue;
+        }
+        map->fraction[i] =
+            enclosed_fraction(grid_[i], half_boxes.half_box[i]);
     }
     return map;
 }
@@ -671,12 +827,43 @@ double ApertureMap::at(double col, double row) const {
     if (nb == 0) {
         return overall;
     }
-    // Bin centres at (i + ½)·max/nb; held constant beyond the outer centres.
-    const double f = std::clamp(axis.distance(col, row) / max_distance * nb - 0.5, 0.0, nb - 1.0);
+    if (n_bins_x > 1 && n_bins_y > 1 && detector_width > 0 &&
+        detector_height > 0) {
+        // Bilinear on bin centres; clamp outside the outer centres.
+        const double fx = std::clamp(
+            col / static_cast<double>(detector_width) * n_bins_x - 0.5, 0.0,
+            n_bins_x - 1.0
+        );
+        const double fy = std::clamp(
+            row / static_cast<double>(detector_height) * n_bins_y - 0.5, 0.0,
+            n_bins_y - 1.0
+        );
+        const int ix0 = std::min(static_cast<int>(fx), std::max(n_bins_x - 2, 0));
+        const int iy0 = std::min(static_cast<int>(fy), std::max(n_bins_y - 2, 0));
+        const int ix1 = std::min(ix0 + 1, n_bins_x - 1);
+        const int iy1 = std::min(iy0 + 1, n_bins_y - 1);
+        const double tx = fx - ix0;
+        const double ty = fy - iy0;
+        const auto cell = [&](int ix, int iy) {
+            return fraction[static_cast<std::size_t>(iy * n_bins_x + ix)];
+        };
+        const double v00 = cell(ix0, iy0);
+        const double v10 = cell(ix1, iy0);
+        const double v01 = cell(ix0, iy1);
+        const double v11 = cell(ix1, iy1);
+        return (1.0 - ty) * ((1.0 - tx) * v00 + tx * v10) +
+               ty * ((1.0 - tx) * v01 + tx * v11);
+    }
+    // Radial fallback: bin centres at (i + ½)·max/nb.
+    const double f = std::clamp(
+        axis.distance(col, row) / max_distance * nb - 0.5, 0.0, nb - 1.0
+    );
     const int i = std::min(static_cast<int>(f), std::max(nb - 2, 0));
     const double t = nb > 1 ? f - i : 0.0;
-    return nb > 1 ? (1.0 - t) * fraction[static_cast<std::size_t>(i)] + t * fraction[static_cast<std::size_t>(i + 1)]
-                  : fraction[0];
+    return nb > 1
+               ? (1.0 - t) * fraction[static_cast<std::size_t>(i)] +
+                     t * fraction[static_cast<std::size_t>(i + 1)]
+               : fraction[0];
 }
 
 std::optional<SpotExtent> estimate_spot_extent(
@@ -707,15 +894,16 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
         return out;
     }
 
-    const int peak_half = derive_peak_half(detector, box);
+    const int peak_half_fallback = derive_peak_half(detector, box);
     const int rim = std::max(0, box.bg_rim_px);
-    const int outer = peak_half + rim;
-    if (peak_half < 0) {
+    if (peak_half_fallback < 0) {
         return out;
     }
 
     std::vector<int> col(static_cast<std::size_t>(n));
     std::vector<int> row(static_cast<std::size_t>(n));
+    std::vector<int> peak_half(static_cast<std::size_t>(n), peak_half_fallback);
+    int max_peak = peak_half_fallback;
     for (int i = 0; i < n; ++i) {
         to_pixel(
             detector, settings, predictions[static_cast<std::size_t>(i)].x_mm,
@@ -729,7 +917,15 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
                 box.centroid_max_shift_px
             );
         }
+        if (box.half_box_map) {
+            peak_half[static_cast<std::size_t>(i)] = box.half_box_map->at(
+                col[static_cast<std::size_t>(i)],
+                row[static_cast<std::size_t>(i)]
+            );
+            max_peak = std::max(max_peak, peak_half[static_cast<std::size_t>(i)]);
+        }
     }
+    const int outer_max = max_peak + rim;
 
     const double sep_x_px =
         box.separation_x_mm / std::max(detector.pixel_size_x_mm, 1e-9);
@@ -739,9 +935,9 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
     std::vector<std::vector<int>> neighbours(static_cast<std::size_t>(n));
     if (box.mark_overlaps) {
         const double neigh_x =
-            std::max(sep_x_px, static_cast<double>(2 * outer + 1));
+            std::max(sep_x_px, static_cast<double>(2 * outer_max + 1));
         const double neigh_y =
-            std::max(sep_y_px, static_cast<double>(2 * outer + 1));
+            std::max(sep_y_px, static_cast<double>(2 * outer_max + 1));
         for (int i = 0; i < n; ++i) {
             for (int j = i + 1; j < n; ++j) {
                 const double dx = static_cast<double>(
@@ -768,6 +964,8 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
     for (int i = 0; i < n; ++i) {
         MeasObservation r;
         const auto& pred = predictions[static_cast<std::size_t>(i)];
+        const int ph = peak_half[static_cast<std::size_t>(i)];
+        const int outer = ph + rim;
         r.h = pred.h;
         r.k = pred.k;
         r.l = pred.l;
@@ -797,13 +995,13 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
         BackgroundPlane bg;
         if (box.use_bg_plane) {
             bg = fit_background_plane(
-                image, c0, r0, peak_half, outer, nc, nr, box.bg_reject_nsigma,
+                image, c0, r0, ph, outer, nc, nr, box.bg_reject_nsigma,
                 tmask, tw
             );
         } else {
             // Flat mean of rim (legacy path).
             auto samples = collect_bg_samples(
-                image, c0, r0, peak_half, outer, nc, nr, tmask, tw
+                image, c0, r0, ph, outer, nc, nr, tmask, tw
             );
             if (box.bg_reject_nsigma > 0.0 && samples.size() >= 4) {
                 for (int pass = 0; pass < 3; ++pass) {
@@ -864,8 +1062,8 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
         double cw = 0.0;
         double cx = 0.0;
         double cy = 0.0;
-        for (int dr = -peak_half; dr <= peak_half; ++dr) {
-            for (int dc = -peak_half; dc <= peak_half; ++dc) {
+        for (int dr = -ph; dr <= ph; ++dr) {
+            for (int dc = -ph; dc <= ph; ++dc) {
                 const int c = c0 + dc;
                 const int rr = r0 + dr;
                 if (c < 0 || rr < 0 || c >= image.metadata.width ||
@@ -910,13 +1108,14 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
             bg_under_peak = 0.0;
         }
         r.intensity = peak_sum - bg_under_peak;
-        // Counting-stats stand-in: peak variance + bg contribution.
+        // Counting-stats with detector gain: g·|peak| + bg contribution.
+        const double gain = std::max(box.detector_gain, 1e-6);
         const double var =
-            std::fabs(peak_sum) +
+            gain * std::fabs(peak_sum) +
             (r.npix_bg > 0
                  ? (static_cast<double>(n_peak * n_peak) /
                     static_cast<double>(r.npix_bg)) *
-                       std::fabs(bg_under_peak / std::max(n_peak, 1))
+                       gain * std::fabs(bg_under_peak / std::max(n_peak, 1))
                  : 0.0);
         r.sigma = std::sqrt(std::max(var, 1.0));
         if (cw > 0.0 && r.intensity >= 3.0 * r.sigma) {
@@ -927,12 +1126,12 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
             for (int pass = 0; pass < 3; ++pass) {
                 const int sx = static_cast<int>(std::lround(ox));
                 const int sy = static_cast<int>(std::lround(oy));
-                if (std::abs(sx) + peak_half > outer || std::abs(sy) + peak_half > outer) {
+                if (std::abs(sx) + ph > outer || std::abs(sy) + ph > outer) {
                     break;
                 }
                 double w2 = 0.0, x2 = 0.0, y2 = 0.0;
-                for (int dr = sy - peak_half; dr <= sy + peak_half; ++dr) {
-                    for (int dc = sx - peak_half; dc <= sx + peak_half; ++dc) {
+                for (int dr = sy - ph; dr <= sy + ph; ++dr) {
+                    for (int dc = sx - ph; dc <= sx + ph; ++dc) {
                         const int c = c0 + dc;
                         const int rr = r0 + dr;
                         if (c < 0 || rr < 0 || c >= image.metadata.width ||

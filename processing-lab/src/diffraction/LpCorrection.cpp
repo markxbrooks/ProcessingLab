@@ -54,10 +54,12 @@ void apply_lp_inplace(
     double& sigma,
     double polarization_fraction
 ) {
+    // Correction = 1/(L·P), matching rotation_lp_correction's direction.
     const double lp =
         lp_factor(detector, x_mm, y_mm, polarization_fraction);
-    intensity *= lp;
-    sigma *= lp;
+    const double corr = (lp > 1e-12) ? (1.0 / lp) : 1.0;
+    intensity *= corr;
+    sigma *= corr;
 }
 
 double rotation_lp_correction(

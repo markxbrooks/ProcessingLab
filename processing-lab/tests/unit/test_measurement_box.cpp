@@ -239,6 +239,7 @@ int main() {
         CHECK(ap.has_value());
         if (ap) {
             CHECK_EQ(static_cast<int>(ap->fraction.size()), 6);
+            CHECK_EQ(ap->n_bins_y, 1);
             CHECK(ap->fraction[0] > ap->fraction[1] && ap->fraction[1] > ap->fraction[3] &&
                   ap->fraction[3] > ap->fraction[4]);
             CHECK(ap->fraction[0] < 1.0 && ap->fraction[4] > 0.3);
@@ -250,6 +251,21 @@ int main() {
             const double mid = ap->at(300.0, 200.0 + 1.0 * ap->max_distance / 6.0);
             CHECK(mid <= ap->fraction[0] && mid >= ap->fraction[1]);
             CHECK_CLOSE(axis.distance(10.0, 150.0), 50.0, 1e-12);
+        }
+        // 2D detector grid: fractions vary over the surface, not only radially.
+        SpotExtentEstimator est2;
+        est2.set_axis(axis, 600, 420);
+        est2.set_grid(3, 3, 600, 420);
+        est2.add(img, centres);
+        const auto ap2 = est2.aperture(4);
+        CHECK(ap2.has_value());
+        if (ap2) {
+            CHECK_EQ(ap2->n_bins_x, 3);
+            CHECK_EQ(ap2->n_bins_y, 3);
+            CHECK_EQ(static_cast<int>(ap2->fraction.size()), 9);
+            const double c = ap2->at(300.0, 200.0);
+            const double corner = ap2->at(30.0, 30.0);
+            CHECK(c > 0.3 && corner > 0.3);
         }
     }
 

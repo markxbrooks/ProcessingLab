@@ -491,12 +491,19 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         // MOSFLM convention: I/SIGI = summation, IPR/SIGIPR = profile fit
         // (summation when the fit failed). The per-slice 2D profile fit
         // scatters ~15% vs pixel sums on fine-sliced Eiger data, while
-        // summation agrees to ~2%, so I must not be overwritten by IPR.
+        // summation agrees to ~2%, so I must not be overwritten by IPR
+        // unless ``intensity_from_profile`` (CONTROL ``INTENSITY PROFILE``).
         row.intensity = static_cast<float>(r.intensity);
         row.sigma = static_cast<float>(r.sigma);
         if (po != nullptr) {
-            row.intensity = static_cast<float>(po->summation_intensity);
-            row.sigma = static_cast<float>(po->summation_sigma);
+            const bool use_prf =
+                request.intensity_from_profile && po->profile_ok;
+            row.intensity = static_cast<float>(
+                use_prf ? po->profile_intensity : po->summation_intensity
+            );
+            row.sigma = static_cast<float>(
+                use_prf ? po->profile_sigma : po->summation_sigma
+            );
             row.ipr = static_cast<float>(
                 po->profile_ok ? po->profile_intensity : po->summation_intensity
             );
@@ -670,9 +677,11 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
 
         // Aperture correction: the peak box holds only this fraction of a
         // spot with long tails (measured on strong spots at this distance
-        // from the rotation axis).
+        // from the rotation axis). Floor f at 0.5 so 1/f ≤ 2× — a lower
+        // stored fraction (high-2θ) no longer over-scales weak spots by ~3×.
         if (request.measurement.aperture) {
-            const double f = request.measurement.aperture->at(xdet, ydet);
+            const double f_raw = request.measurement.aperture->at(xdet, ydet);
+            const double f = std::max(f_raw, 0.5);
             if (f > 0.0 && f < 1.0) {
                 row.intensity = static_cast<float>(row.intensity / f);
                 row.sigma = static_cast<float>(row.sigma / f);
@@ -820,7 +829,9 @@ ProcessRequest ProcessPipeline::known_indexed_insulin(
     IntegrationSettings integration;
     integration.box_half_px = 3;
     integration.bg_frame_px = 2;
-    integration.apply_lp = true;
+    // Match PROCESS: rotation LP correction, not multiply-by-L·P.
+    integration.apply_lp = false;
+    integration.rotation_lp = true;
     integration.mosflm_detector_axes = true;
     integration.image_beam_x_mm = image.metadata.beam_x_mm;
     integration.image_beam_y_mm = image.metadata.beam_y_mm;
@@ -856,8 +867,9 @@ ProcessRequest ProcessPipeline::known_indexed_insulin(
         integration,
         measurement,
         profile,
-        true,
-        true,
+        /*use_profile=*/true,
+        /*intensity_from_profile=*/false,
+        /*use_meas=*/true,
         enable_postref,
         postref,
         // Oracle differentials keep all fractions; CONTROL default is 0.5.

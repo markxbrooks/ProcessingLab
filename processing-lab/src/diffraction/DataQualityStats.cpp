@@ -120,6 +120,8 @@ void accumulate_group_stats(
     int& compared,
     double& sum_merged_isigma,
     int& n_merged_isigma,
+    double& sum_chi2,
+    int& n_chi2,
     std::vector<double>& half_a,
     std::vector<double>& half_b,
     std::mt19937& rng
@@ -159,6 +161,14 @@ void accumulate_group_stats(
         abs_dev += std::abs(o.intensity - mean);
         abs_i += std::abs(o.intensity);
         sig += o.sigma;
+        // Leave-one-out Chi² contribution.
+        const double mean_loo =
+            (sum_i - o.intensity) / static_cast<double>(n - 1);
+        const double d = o.intensity - mean_loo;
+        if (o.sigma > 0.0) {
+            sum_chi2 += (d * d) / (o.sigma * o.sigma);
+            ++n_chi2;
+        }
     }
     sum_abs_dev += abs_dev;
     sum_i_abs += abs_i;
@@ -201,6 +211,8 @@ void finalize_shell(
     int compared,
     double sum_merged_isigma,
     int n_merged_isigma,
+    double sum_chi2,
+    int n_chi2,
     const std::vector<double>& half_a,
     const std::vector<double>& half_b
 ) {
@@ -225,6 +237,13 @@ void finalize_shell(
         s.r_obs_pct = -99.9;
         s.r_exp_pct = -99.9;
         s.rmeas_pct = -99.9;
+    }
+    if (n_chi2 > 0) {
+        s.chi2 = sum_chi2 / static_cast<double>(n_chi2);
+        s.chi2_n = n_chi2;
+    } else {
+        s.chi2 = -99.0;
+        s.chi2_n = 0;
     }
     if (half_a.size() >= 3) {
         const double cc = pearson_cc(half_a, half_b);
@@ -463,6 +482,8 @@ DataQualityReport compute_data_quality(
             int compared = 0;
             double sum_merged_isigma = 0.0;
             int n_merged_isigma = 0;
+            double sum_chi2 = 0.0;
+            int n_chi2 = 0;
             std::vector<double> half_a;
             std::vector<double> half_b;
             for (auto& kv : groups) {
@@ -475,6 +496,8 @@ DataQualityReport compute_data_quality(
                     compared,
                     sum_merged_isigma,
                     n_merged_isigma,
+                    sum_chi2,
+                    n_chi2,
                     half_a,
                     half_b,
                     rng
@@ -489,6 +512,8 @@ DataQualityReport compute_data_quality(
                 compared,
                 sum_merged_isigma,
                 n_merged_isigma,
+                sum_chi2,
+                n_chi2,
                 half_a,
                 half_b
             );
