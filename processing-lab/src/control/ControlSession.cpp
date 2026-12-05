@@ -1736,6 +1736,14 @@ void print_process_batch_footer(
               << state.mosaic_deg << "\n";
     std::cout << " CRYSTAL TO DETECTOR DISTANCE (mm) " << std::setw(10)
               << state.distance_mm << "\n";
+    std::cout << " BEAM X (mm) " << std::setw(10)
+              << state.beam_x_mm << "\n";
+    std::cout << " BEAM Y (mm) " << std::setw(10)
+              << state.beam_y_mm << "\n";
+    std::cout << " TWIST (mrad) " << std::setw(10)
+              << state.twist_mrad << "\n";
+    std::cout << " TILT (mrad) " << std::setw(10)
+              << state.tilt_mrad << "\n";
     std::cout << std::flush;
 }
 

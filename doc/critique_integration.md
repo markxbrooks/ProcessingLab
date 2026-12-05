@@ -1,26 +1,19 @@
-The two files describe the same experiment with consistent geometry, but their intensities don't agree. Spot positions match closely, while the measured intensities barely correlate. So ProcessingLab's predictions are right, and the problem is how it measures and records intensities.
+XDS does not show the 15° R-meas oscillation. Recalculating per-frame R-meas from its raw INTEGRATE.HKL observations, grouped by P4/Friedel equivalents, gives 18.7% on average. Frames in the first 24 of each 100-frame cycle and the remaining frames both average 18.7% to one decimal place. So this behavior appears specific to the ProcessingLab integration path, rather than a periodic loss that both programs see in the images.
 
-You asked for integrate.mtz. The most recent match is integrated.mtz, written by DIALS on Oct 18 in the thaumatin_9_1_master DIALS run folder from 2026-10-15. I compared that with process.mtz from this morning.
+The geometry diagnostics differ in the same direction: XDS’s block spot-position RMS stays between 0.45 and 0.57 px across 72 blocks (median 0.50 px). ProcessingLab’s log shows the first block after sweep refinements starting around 6–7 px, then dropping to about 0.5 px after that block’s refinement. Those frames have already been integrated by then. See the XDS [INTEGRATE.LP](/Users/brooks/Downloads/thaumatin_9_1-processinglab/session_20261028_200001/03-integrate/xds/INTEGRATE.LP), alongside ProcessingLab’s [per-image R-meas table (line 26075)](/Users/brooks/Downloads/thaumatin_9_1-processinglab/session_20261028_200001/03-integrate/process.log:26075) and [geometry refinements (line 11775)](/Users/brooks/Downloads/thaumatin_9_1-processinglab/session_20261028_200001/03-integrate/process.log:11775).
 
-What agrees
+Other differences:
+- Integrated observations: XDS saved 1,504,824; ProcessingLab integrated 1,396,492—about 7.8% fewer. Their reported completeness is nearly identical: 84.4% vs 84.5%.
+- Final geometry: XDS’s integration output has a cell of 57.929 × 57.929 × 150.239 Å and detector distance 199.896 mm. ProcessingLab reports 57.869 × 57.869 × 150.062 Å and 199.644 mm. The final beam-center coordinates also differ by about 21 × 24 pixels when expressed in the XDS ORGX/ORGY convention.
+- Overall quality values need a correction-stage caveat: XDS CORRECT reports R-meas 14.6%, I/σ 7.99, and CC½ 99.9%. ProcessingLab’s report gives 57.4%, 4.96, and 94.6% from unscaled data. Those are different processing stages: XDS applies decay, modulation, and absorption corrections and rejects outliers, while the ProcessingLab report is explicitly unscaled. They aren’t a fair direct comparison of final merged quality.
+Taken together, XDS provides a strong control: it integrates the same sweep without the 100-frame intensity cycle, and its block positional residuals remain small. That supports a ProcessingLab-specific refinement/integration interaction as the source of the oscillation.
 
-Indexing and geometry. Both are P4 with a nearly identical cell, and the same reflections carry the same indices. Matched detector positions differ by only a few pixels, and rotation angles differ by about a quarter of a degree on average.
-Coverage within the shared range. Almost every unique reflection ProcessingLab measured also appears in DIALS.
-ProcessingLab	DIALS
-Cell a, c (Å)	58.09, 150.33	57.94, 150.27
-Images	999, 0 to 150°	750, 0.15 to 112.65°
-High resolution limit (Å)	1.45	1.15
-Rows	410,462	459,539
-Unique reflections	82,926	133,685
-Median I/σ(I)	0.86	1.53
-What disagrees
+The strongest code-level issue is that a sweep refinement is applied to live processing before the next block is validated. In this run, each 100-frame update precedes a block whose initial positional RMS jumps from about 0.5 px to 6–7 px. The block refinement fixes the geometry for later frames, but the block’s intensities have already been integrated. That matches both the R-meas cycle and XDS’s lack of one.
 
-Intensities hardly correlate. For the 59,010 reflections DIALS measures strongly, the intensity correlation is only 0.12. Two integrations of the same images would normally exceed 0.9. Even reflections that ProcessingLab records on a single image only reach 0.24.
-The intensity ratio drifts with resolution and rotation. ProcessingLab reads about 2.4 times DIALS at low resolution and about 0.07 times at high resolution. By rotation, it starts at about 4.7 times over the first 15° and settles near 0.2 beyond 30°. A smooth scale factor cannot fix trends like these.
-Multi-image reflections are recorded inconsistently. DIALS writes one summed row per reflection. ProcessingLab splits a reflection into a row per image. In 53,666 cases it marks more than one of those rows as fully recorded. It also has 111,867 rows with an intensity of exactly zero. Summing those rows back together does not fix the correlation.
-The image headers in the file lack rotation ranges. Every ProcessingLab image entry has a start and end angle of zero. Scaling programs such as Aimless rely on these angles.
-The Lorentz-polarization column follows a different convention. It is about ten times the DIALS value, and the two are anti-correlated. Some difference is expected, since the programs define this column differently, but the values don't line up even after inverting the DIALS ones.
-ProcessingLab's uncertainties are about twice as large. This is why its I/σ(I) is lower.
-Points 1 to 3 suggest that the per-image summation, or its background estimate, is biased. The partial-reflection bookkeeping makes things worse on top of that. A good next step is to take a few strong reflections that span several images and trace their pixels and background through ProcessingLab's summation.
-
-I didn't change any code. The comparison scripts are in the scratchpad, for example /private/tmp/claude-501/-Users-brooks-projects-ElMo/65ab2b44-295b-43ee-a92d-fa0bddea3d07/scratchpad/mtzcmp.py, with three follow-up scripts named mtzcmp2.py to mtzcmp4.py in the same folder.
+I’d make these changes, in this order:
+1. Stop applying sweep-wide cell updates during streaming integration by default. Keep the initial global refinement and block-level orientation, beam, and distance refinements; hold cell and tilt/twist fixed during the sweep. Refine those broader-scope parameters after collecting the sweep, then reintegrate with the final geometry. The current update is triggered in [ControlSession.cpp (line 3389)](/Users/brooks/projects/ProcessingLab/processing-lab/src/control/ControlSession.cpp:3389).
+2. If online sweep updates must remain, validate before committing. The refiner currently accepts a candidate when it improves RMS on the same observations used to fit it. That in-sample improvement didn’t prevent the next block from starting with a large residual. Validate against held-out or recent observations, and reject candidates that worsen detector-position residuals or predict centers too far from the previous geometry. The current acceptance check is in [PositionalRefinement.cpp (line 351)](/Users/brooks/projects/ProcessingLab/processing-lab/src/refinement/PositionalRefinement.cpp:351).
+3. Reintegrate the first block after an accepted update. Alternatively, refine from centroid observations before final intensity integration. Otherwise, if a candidate geometry is accepted, the images most affected by it remain integrated with the wrong predictions.
+4. Use a tighter, prediction-based trust limit. The sweep fit can change orientation, cell, and tilt/twist; its current parameter caps are broad. Limit updates by how far they move predicted spot centers on the detector, and fall back to the previous geometry when the move is too large.
+5. Log the evidence needed to catch regressions. Record each update’s parameter deltas and the next block’s pre-integration residuals. Add a regression check that flags a periodic R-meas rise or a large residual jump after a geometry update.
+Changing the 100-frame interval alone would only move the artifact’s timing. I’d first disable online sweep updates, then reprocess this sweep and check whether the oscillation disappears.
