@@ -115,7 +115,7 @@ void accumulate_group_stats(
     const std::vector<Obs>& group,
     double& sum_abs_dev,
     double& sum_rmeas_num,
-    double& sum_i_abs,
+    double& sum_i_signed,
     double& sum_sigma,
     int& compared,
     double& sum_merged_isigma,
@@ -155,11 +155,11 @@ void accumulate_group_stats(
     }
 
     double abs_dev = 0.0;
-    double abs_i = 0.0;
+    double signed_i = 0.0;
     double sig = 0.0;
     for (const auto& o : group) {
         abs_dev += std::abs(o.intensity - mean);
-        abs_i += std::abs(o.intensity);
+        signed_i += o.intensity;
         sig += o.sigma;
         // Leave-one-out Chi² contribution.
         const double mean_loo =
@@ -171,7 +171,7 @@ void accumulate_group_stats(
         }
     }
     sum_abs_dev += abs_dev;
-    sum_i_abs += abs_i;
+    sum_i_signed += signed_i;
     sum_sigma += sig;
     compared += n;
     // R-meas numerator: sqrt(n/(n-1)) * Σ|I_i − Ī|
@@ -206,7 +206,7 @@ void finalize_shell(
     ResolutionShellStats& s,
     double sum_abs_dev,
     double sum_rmeas_num,
-    double sum_i_abs,
+    double sum_i_signed,
     double sum_sigma,
     int compared,
     double sum_merged_isigma,
@@ -228,11 +228,18 @@ void finalize_shell(
     } else {
         s.mean_isigma = -99.0;
     }
-    if (compared > 0 && sum_i_abs > 0.0) {
-        s.r_obs_pct = 100.0 * sum_abs_dev / sum_i_abs;
-        // Expected R from Σσ / Σ|I| (sample-statistics estimate).
-        s.r_exp_pct = 100.0 * sum_sigma / sum_i_abs;
-        s.rmeas_pct = 100.0 * sum_rmeas_num / sum_i_abs;
+    // XDS's definition: the denominator is the SIGNED sum ΣI(h,i), as the
+    // table header states. Summing |I| instead would make the weak shells,
+    // where roughly half the intensities are negative, report R-factors far
+    // below their true value -- on thaumatin the 1.16 Å shell read 94.7%
+    // against 278.4% here, which flattered every comparison against XDS.
+    // Once ΣI goes non-positive the ratio is meaningless, so it is reported
+    // as the -99.9 sentinel rather than as a number.
+    if (compared > 0 && sum_i_signed > 0.0) {
+        s.r_obs_pct = 100.0 * sum_abs_dev / sum_i_signed;
+        // Expected R from Σσ / ΣI (sample-statistics estimate).
+        s.r_exp_pct = 100.0 * sum_sigma / sum_i_signed;
+        s.rmeas_pct = 100.0 * sum_rmeas_num / sum_i_signed;
     } else {
         s.r_obs_pct = -99.9;
         s.r_exp_pct = -99.9;
@@ -477,7 +484,7 @@ DataQualityReport compute_data_quality(
             stats.unique = static_cast<int>(groups.size());
             double sum_abs_dev = 0.0;
             double sum_rmeas_num = 0.0;
-            double sum_i_abs = 0.0;
+            double sum_i_signed = 0.0;
             double sum_sigma = 0.0;
             int compared = 0;
             double sum_merged_isigma = 0.0;
@@ -491,7 +498,7 @@ DataQualityReport compute_data_quality(
                     kv.second,
                     sum_abs_dev,
                     sum_rmeas_num,
-                    sum_i_abs,
+                    sum_i_signed,
                     sum_sigma,
                     compared,
                     sum_merged_isigma,
@@ -507,7 +514,7 @@ DataQualityReport compute_data_quality(
                 stats,
                 sum_abs_dev,
                 sum_rmeas_num,
-                sum_i_abs,
+                sum_i_signed,
                 sum_sigma,
                 compared,
                 sum_merged_isigma,
@@ -603,7 +610,7 @@ std::vector<ImageRmeasStats> compute_image_rmeas(
             image.stats.image = obs.image;
             ++image.stats.n_compared;
             image.numerator += factor * std::abs(obs.intensity - mean);
-            image.denominator += std::abs(obs.intensity);
+            image.denominator += obs.intensity;
         }
     }
 
@@ -663,7 +670,8 @@ void write_data_quality_table(
           "cc_sig,anomal_corr_pct,sigano,nano\n"
        << "# d_limit_A is the high-resolution edge (Å). The last row is"
           " the whole range (total).\n"
-       << "# R_obs, R_exp, and Rmeas are -99.9 when compared is 0."
+       << "# R_obs, R_exp, and Rmeas are -99.9 when compared is 0 or the\n"
+          "# denominator SUM(I(h,i)) is not positive."
           " Percent columns are already in percent.\n";
     print_shell_header(os);
     for (const auto& shell : report.shells) {

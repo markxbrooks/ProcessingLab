@@ -3099,6 +3099,14 @@ ControlGoResult ControlSession::go(
                                         static_cast<double>(orej.n_input)
                                   : 0.0)
                           << "% of " << orej.n_input << " observations)\n";
+                if (orej.n_groups_pairs > 0) {
+                    std::cout << "   multiplicity-2 groups "
+                              << orej.n_groups_pairs
+                              << " screened symmetrically; "
+                              << orej.n_rejected_pairs << " observations ("
+                              << orej.n_rejected_pairs / 2
+                              << " pairs) flagged as irreconcilable\n";
+                }
                 if (orej.n_rejected > 0 && std::isfinite(orej.max_abs_z)) {
                     std::cout << "   max |z| rejected = " << std::setprecision(1)
                               << orej.max_abs_z << "\n";

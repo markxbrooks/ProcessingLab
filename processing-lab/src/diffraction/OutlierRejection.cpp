@@ -81,6 +81,38 @@ OutlierRejectionResult reject_symmetry_outliers(
 
     for (auto& [hkl, members] : groups) {
         (void) hkl;
+        // Multiplicity 2: leave-one-out degenerates (the "mean" of the other
+        // mates is just the other observation), and dropping one member would
+        // leave a singleton that no later pass can check. Test the two
+        // against each other instead and flag them together, since nothing in
+        // the group says which one is wrong.
+        if (members.size() == 2) {
+            if (!settings.screen_pairs) {
+                continue;
+            }
+            ++out.n_groups_pairs;
+            const double s0 = members[0].sigma;
+            const double s1 = members[1].sigma;
+            const double denom = std::sqrt(s0 * s0 + s1 * s1);
+            if (!(denom > 0.0)) {
+                continue;
+            }
+            const double z =
+                std::fabs(members[0].intensity - members[1].intensity) / denom;
+            if (!std::isfinite(z) || z <= settings.z_cut) {
+                continue;
+            }
+            for (const auto& m : members) {
+                reflections[m.index].flag |= kIbadSymmetryOutlier;
+                ++out.n_rejected;
+                ++out.n_rejected_pairs;
+            }
+            if (!any_z || z > max_z) {
+                max_z = z;
+                any_z = true;
+            }
+            continue;
+        }
         if (members.size() < settings.min_group_size) {
             continue;
         }
@@ -162,6 +194,12 @@ OutlierRejectionResult reject_symmetry_outliers(
     out.n_scored = 0;
     for (const auto& [hkl, members] : groups) {
         (void) hkl;
+        if (members.size() == 2) {
+            if (settings.screen_pairs) {
+                out.n_scored += members.size();
+            }
+            continue;
+        }
         if (members.size() >= settings.min_group_size) {
             out.n_scored += members.size();
         }

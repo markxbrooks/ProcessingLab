@@ -62,7 +62,10 @@ int main() {
         CHECK(std::fabs(rows[4].intensity - 200.0f) < 1e-6f);
     }
 
-    // Groups of size 2 are not scored (need ≥3 for LOO).
+    // Groups of size 2 cannot be scored by leave-one-out, but they ARE
+    // screened symmetrically (D12). This case -- 50 against 500 at sigma 1,
+    // a 318-sigma disagreement -- used to pass through untouched, which is
+    // the behaviour the fix removes.
     {
         std::vector<MosflmReflection> rows;
         rows.push_back(obs(2, 1, 4, 1, 50.0, 1.0));
@@ -70,10 +73,12 @@ int main() {
         OutlierRejectionSettings cfg;
         const auto res = reject_symmetry_outliers(crystal, rows, cfg);
         CHECK(res.ok);
-        CHECK(res.n_rejected == 0u);
-        CHECK(res.n_scored == 0u);
-        CHECK(rows[0].flag == 0);
-        CHECK(rows[1].flag == 0);
+        CHECK(res.n_groups_used == 0u);  // no LOO group here
+        CHECK(res.n_groups_pairs == 1u);
+        CHECK(res.n_scored == 2u);
+        CHECK(res.n_rejected == 2u);
+        CHECK((rows[0].flag & kIbadSymmetryOutlier) != 0);
+        CHECK((rows[1].flag & kIbadSymmetryOutlier) != 0);
     }
 
     // Existing FLAG is left alone and not re-scored when skip_existing_flags.
@@ -147,6 +152,83 @@ int main() {
         CHECK(res.n_rejected == 1u);
         CHECK((rows[2].flag & kIbadSymmetryOutlier) != 0);
         CHECK(std::fabs(res.max_abs_z - 100.0 / std::sqrt(150.0)) < 1e-3);
+    }
+
+    // D12: multiplicity-2 groups are reachable. Leave-one-out cannot see a
+    // pair -- dropping one member leaves a singleton -- so before the fix a
+    // doublet of any disagreement shipped unflagged. On thaumatin that let a
+    // single beamstop-shadow pair disagreeing by ~760 sigma carry 99.95% of
+    // the inner shell's reported chi^2.
+    //
+    // The symmetric score is |I1 - I2| / sqrt(s1^2 + s2^2). Both members are
+    // flagged: a pair has no majority, so neither can be called the wrong one.
+    {
+        std::vector<MosflmReflection> rows;
+        // 100 vs 200 at sigma 10: 100 / sqrt(200) = 7.07 -> reject both.
+        rows.push_back(obs(1, 3, 1, 1, 100.0, 10.0));
+        rows.push_back(obs(1, 3, 1, 2, 200.0, 10.0));
+
+        OutlierRejectionSettings cfg;
+        cfg.z_cut = 3.0;
+        const auto res = reject_symmetry_outliers(crystal, rows, cfg);
+        CHECK_MSG(res.ok, res.reason);
+        CHECK(res.n_groups_pairs == 1u);
+        CHECK(res.n_rejected == 2u);
+        CHECK(res.n_rejected_pairs == 2u);
+        CHECK((rows[0].flag & kIbadSymmetryOutlier) != 0);
+        CHECK((rows[1].flag & kIbadSymmetryOutlier) != 0);
+        CHECK(std::fabs(res.max_abs_z - 100.0 / std::sqrt(200.0)) < 1e-3);
+    }
+
+    // A pair that agrees must survive, and the denominator must be the joint
+    // one: 40 / sqrt(200) = 2.83 keeps, where 40 / 10 = 4.0 would reject.
+    // This pins that the pair test uses sqrt(s1^2 + s2^2), not a single sigma.
+    {
+        std::vector<MosflmReflection> rows;
+        rows.push_back(obs(1, 3, 2, 1, 100.0, 10.0));
+        rows.push_back(obs(1, 3, 2, 2, 140.0, 10.0));
+
+        OutlierRejectionSettings cfg;
+        cfg.z_cut = 3.0;
+        const auto res = reject_symmetry_outliers(crystal, rows, cfg);
+        CHECK_MSG(res.ok, res.reason);
+        CHECK(res.n_groups_pairs == 1u);
+        CHECK(res.n_rejected == 0u);
+        CHECK(rows[0].flag == 0);
+        CHECK(rows[1].flag == 0);
+    }
+
+    // screen_pairs = false restores the old behaviour, so a caller that wants
+    // multiplicity-2 groups untouched can still have it.
+    {
+        std::vector<MosflmReflection> rows;
+        rows.push_back(obs(1, 3, 3, 1, 100.0, 10.0));
+        rows.push_back(obs(1, 3, 3, 2, 900.0, 10.0));
+
+        OutlierRejectionSettings cfg;
+        cfg.z_cut = 3.0;
+        cfg.screen_pairs = false;
+        const auto res = reject_symmetry_outliers(crystal, rows, cfg);
+        CHECK_MSG(res.ok, res.reason);
+        CHECK(res.n_groups_pairs == 0u);
+        CHECK(res.n_rejected == 0u);
+        CHECK(rows[0].flag == 0);
+    }
+
+    // A triplet must still go down the leave-one-out path, not the pair path.
+    {
+        std::vector<MosflmReflection> rows;
+        rows.push_back(obs(1, 3, 4, 1, 100.0, 10.0));
+        rows.push_back(obs(1, 3, 4, 2, 100.0, 10.0));
+        rows.push_back(obs(1, 3, 4, 3, 200.0, 10.0));
+
+        OutlierRejectionSettings cfg;
+        cfg.z_cut = 3.0;
+        const auto res = reject_symmetry_outliers(crystal, rows, cfg);
+        CHECK_MSG(res.ok, res.reason);
+        CHECK(res.n_groups_pairs == 0u);
+        CHECK(res.n_rejected_pairs == 0u);
+        CHECK(res.n_rejected == 1u);
     }
 
     // NOTE: must return finish(), not 0 -- CHECK only increments a counter,

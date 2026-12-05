@@ -26,6 +26,19 @@ struct OutlierRejectionSettings {
     /// Groups smaller than this are left alone (leave-one-out needs ≥2 mates
     /// remaining, so the group must have had ≥3 before the cut).
     std::size_t min_group_size{3};
+    /// Also screen multiplicity-2 groups, which leave-one-out cannot reach.
+    ///
+    /// A pair has no majority to appeal to, so neither member can be
+    /// identified as the wrong one; the symmetric test
+    /// ``|I₁ − I₂| / √(σ₁² + σ₂²)`` only says the two are irreconcilable,
+    /// and both are flagged when it fires. Without this, pairs bypass
+    /// rejection entirely: on thaumatin a single beamstop-shadow doublet
+    /// disagreeing by ~760σ shipped unflagged and carried 99.95% of the
+    /// inner shell's reported χ².
+    ///
+    /// Applies to groups of exactly 2 regardless of ``min_group_size``,
+    /// which governs the leave-one-out path only.
+    bool screen_pairs{true};
     /// Observations already carrying a non-zero FLAG are skipped.
     bool skip_existing_flags{true};
 };
@@ -37,6 +50,11 @@ struct OutlierRejectionResult {
     std::size_t n_input{0};
     std::size_t n_scored{0};     ///< Observations with a valid LOO |z|
     std::size_t n_rejected{0};   ///< Newly flagged this pass
+    /// Of ``n_rejected``, those flagged by the symmetric multiplicity-2 test
+    /// rather than by leave-one-out. Always even: pairs are flagged together.
+    std::size_t n_rejected_pairs{0};
+    /// Multiplicity-2 groups examined (0 when ``screen_pairs`` is off).
+    std::size_t n_groups_pairs{0};
     std::size_t n_already_flagged{0};
     std::size_t n_groups_used{0};
     double z_cut{3.0};
@@ -50,6 +68,8 @@ struct OutlierRejectionResult {
 /// iteratively reject the worst leave-one-out ``|I − Ī_loo| / √(σ² + 1/w_loo)``
 /// above ``z_cut`` (recomputing the mean after each rejection). A single-pass
 /// LOO would flag good mates once a gross outlier pulls every other mean.
+/// Groups of exactly 2, which leave-one-out cannot reach, are screened by the
+/// symmetric test described on ``screen_pairs`` and flagged as a unit.
 /// Sets ``flag |= kIbadSymmetryOutlier``. Intensities and σ are unchanged.
 /// ``compute_data_quality`` and Aimless both treat non-zero FLAG as rejected.
 [[nodiscard]] OutlierRejectionResult reject_symmetry_outliers(
