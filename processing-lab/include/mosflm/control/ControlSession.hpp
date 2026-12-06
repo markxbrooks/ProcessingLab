@@ -290,6 +290,14 @@ struct ControlState {
     /// Standard-profile detector tiling (MOSFLM NMASKS / XLINES×YLINES).
     int nmasks_x{5};
     int nmasks_y{5};
+
+    /// Fit and apply the error model on the profile column too
+    /// (``ERRORMODEL PROFILE ON``). Off by default: on thaumatin it fixes
+    /// χ²(IPR) and still costs Rfree, because Aimless refines its own
+    /// ``SdFac·√(σ² + SdB·I + (SdAdd·I)²)`` on top of ours wherever it
+    /// scales, and a resolution-dependent σ rescale distorts the weights of
+    /// that scale fit (COMPARISON_PLAN Stage 4 items 3 and 4).
+    bool error_model_profile{false};
     /// Opt-in Stage 2 post-refinement on PROCESS.
     bool enable_postrefinement{false};
     /// Store profile-fitted I as primary intensity (CONTROL ``INTENSITY

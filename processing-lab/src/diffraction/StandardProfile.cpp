@@ -265,6 +265,7 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     // global profile (dominated by sharp low-angle spots).
     constexpr int kRings = 6;
     std::vector<int> ring(static_cast<std::size_t>(n));
+    std::vector<int> ring_idx(static_cast<std::size_t>(n));
     const int n_slots = n_regions + kRings;
     for (int i = 0; i < n; ++i) {
         const auto ui = static_cast<std::size_t>(i);
@@ -280,7 +281,8 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
             n_bins_x, n_bins_y
         );
         const double tth = detector.two_theta_deg(predictions[ui].x_mm, predictions[ui].y_mm);
-        ring[ui] = n_regions + std::clamp(static_cast<int>(tth / 8.0), 0, kRings - 1);
+        ring_idx[ui] = std::clamp(static_cast<int>(tth / 8.0), 0, kRings - 1);
+        ring[ui] = n_regions + ring_idx[ui];
     }
 
     const double sep_x_px =
@@ -479,6 +481,38 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
             psum = &region_sum;
             pw = &region_w;
             off = static_cast<std::size_t>(ring[ui]) * nf;
+        } else {
+            // Nearest populated 2θ ring before the global profile.
+            //
+            // Beyond ~1.8 Å learners all but run out on thaumatin (at
+            // learn_min_isigi = 3 the rate is 1.57 per frame at 1.65-1.50 Å,
+            // 0.14 at 1.50-1.40 Å and 0.01 past 1.4 Å, against the 32 a
+            // slot needs), so those reflections used to be fitted
+            // with the global profile, which averages ~3.5 Å spots and is
+            // far too broad for them: ΣIPR/ΣI read 0.815 at 1.4-1.3 Å. The
+            // adjacent ring is the closest shape anyone has actually
+            // measured, so prefer it over the whole-detector average
+            // (COMPARISON_PLAN Stage 4 step 1).
+            int best = -1;
+            for (int d = 1; d < kRings && best < 0; ++d) {
+                for (const int cand : {ring_idx[ui] - d, ring_idx[ui] + d}) {
+                    if (cand < 0 || cand >= kRings) {
+                        continue;
+                    }
+                    const auto slot = static_cast<std::size_t>(
+                        n_regions + cand
+                    );
+                    if (region_nlearn[slot] >= min_fine) {
+                        best = static_cast<int>(slot);
+                        break;
+                    }
+                }
+            }
+            if (best >= 0) {
+                psum = &region_sum;
+                pw = &region_w;
+                off = static_cast<std::size_t>(best) * nf;
+            }
         }
         const double* rs = psum->data() + off;
         const double* rw = pw->data() + off;

@@ -98,6 +98,27 @@ Read that ratio as a diagnostic, not a target. Stage 3 item 9 kept the
 configuration that fails it at 0.973 over the one that passes at 0.988,
 because the failing one is better on R-meas and Rfree alike -- the ratio is
 a proxy for quality that the paired four-set Rfree now measures directly.
+
+`ipr_scale.py` prints the profile-against-summation scale per shell for one
+or more `correct.mtz`, side by side:
+
+```bash
+ccp4-python $T/ipr_scale.py $S/pl_cum/correct.mtz $S/pl_s13b/correct.mtz
+```
+
+`IPR` and `I` measure the same reflection, so a flat 1.0 is the target and
+any resolution trend is a profile-model error. The ratio is also
+*interpretable*: for a profile `P` fitted to a true spot shape `Q` it comes
+out as `(Q.P)/(P.P)`, which for Gaussians is `2*sp^2 / (sq^2 + sp^2)` -- so
+it reads directly as a width mismatch, above 1 when the profile in use is
+too broad for the spot and below 1 when too narrow. Compare it against the
+`SIGMA_XY` table the run log prints at each block, which is the measured
+spot width at nine detector positions.
+
+Finer `NMASKS` tiling reduces the *trend* and not the *level*: on 300
+frames the spread over eleven shells falls 0.428 (5x5) to 0.359 (9x9) to
+0.312 (13x13) while mean |1 - r| barely moves (0.133, 0.128, 0.127),
+because the whole curve shifts up. Read both numbers, not just the mean.
 It is worth watching for observations going missing for a reason nobody has
 found yet, which is what caught the `exclude_cusp` bug.
 

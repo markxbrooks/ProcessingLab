@@ -1015,6 +1015,255 @@ The combination happens at merge time. `I` stays summation.
 **Gate:** outer-shell CC½ at least 0.55 at the 1.30 Å cutoff, and Rfree at
 1.30 Å at most 0.195.
 
+> **1. Step 1 root cause: the profile prior was thrown away every block, and
+> the outer shells have no learners to rebuild it from.** `ControlSession`
+> replaced `profile_prior` at each PROCESS block, so every frame's standard
+> profile averaged only the ~25 frames of that block. The PROCESS path sets
+> `learn_min_isigi = 3` (the header's 5.0 default is overridden in
+> `ControlSession`), and at that threshold the learner rate on thaumatin is
+> 28.2 per frame at 4–3 Å but **4.93 at 1.80–1.65 Å, 1.57 at 1.65–1.50 Å,
+> 0.14 at 1.50–1.40 Å and 0.01 beyond**. A 25-frame window therefore yields
+> 123, 39, 3.5 and 0.25 learners *over the whole detector annulus* — which
+> the 5×5 `NMASKS` tiling then splits 25 ways, so no outer tile reaches the
+> `min_fine = 32` a slot needs. Everything beyond ~1.8 Å was fitted with the
+> *global* profile, which the 3–4 Å spots dominate, and ΣIPR/ΣI fell to 0.55
+> by 1.4 Å.
+>
+> (An earlier draft of this item, and the `PROVENANCE.txt` of the `pl_cum`
+> and `pl_s13` runs, quote these rates at `I/σ ≥ 5` — 0.98 / 0.18 / 0.01 per
+> frame — which is the header default and not what the code runs. The
+> diagnosis is unchanged: the supply is short of `min_fine` once tiled
+> either way. The numbers above are the ones at the live threshold.)
+>
+> `pool_profiles` now folds the running prior into each block's accumulator
+> (`pl_cum`, one lever off `pl_noa`). Mean |1 − ΣIPR/ΣI| over 11 shells
+> 0.159 → 0.140, spread 0.700 → 0.457, all of it in the outer shells:
+> 1.40–1.30 Å **0.551 → 0.815**, 1.50–1.40 Å 0.783 → 0.841. The integrated
+> count is unchanged (1 452 809 → 1 452 810): profile shape does not decide
+> which reflections are emitted.
+>
+> **This reverses Stage 1's verdict on COMBINE.** With a usable profile
+> column, `scale-cmb` now beats `scale-sum`: outer CC½ 0.392 → **0.440**,
+> outer R-meas 2.117 → **1.731**, and Rfree at 1.30 Å 0.1949 → **0.1907**,
+> which is DIALS's 0.1905 to within 0.0002 (0.4σ) on the four paired free
+> sets. **The Rfree half of the Stage 4 gate is met.**
+>
+> Rejected on the way: making the 2θ rings the *primary* profile slot
+> instead of the rectangular tiles (3° rings). Flatness got worse — mean
+> |1 − IPR/I| 0.173 against 0.154 on a 300-frame A/B, and worse at
+> 1.50–1.40 Å (0.677 against 0.811). **No partitioning scheme helps where
+> there are no learners to partition.**
+>
+> **2. Step 3 root cause: `apply_error_model` never touched `SIGIPR`.** The
+> two-parameter model was fitted and applied on `intensity`/`sigma` only, so
+> the profile column carried raw counting statistics — χ²(IPR) 7.15 at
+> 20–6 Å falling to 0.22 at 1.4–1.3 Å while the corrected χ²(I) stayed
+> inside 0.54–1.30. The model is now parameterised on the column
+> (`ErrorModelColumn`) and fitted independently in 8 equal-count resolution
+> bins, because one global `(a, b)` cannot follow a σ error that changes
+> with resolution: a single profile-column fit pulled χ²(IPR) from 4.28 to
+> 1.04 at 20–6 Å while pushing 0.13 to 0.10 at 1.4–1.3 Å. Fitted `a` for
+> IPR spans **3.93 to 0.22** across the bins. On 300 frames the χ²(IPR)
+> spread collapses 37× → 1.8× (0.53–0.98) and χ²(I) flattens to 0.60–1.03.
+>
+> **3. And it splits by column: binned σ is a clear win on summation and a
+> clear loss on the combined column.** `pl_s13` is `pl_cum` plus step 3,
+> full 2400 frames, identical integrated count — so the two runs isolate
+> the error model exactly. Paired on four free sets at 1.30 Å:
+>
+> | | outer CC½ | outer R-meas | Rfree | ΔRfree |
+> | --- | --- | --- | --- | --- |
+> | `pl_cum_native` | 0.392 | 2.117 | 0.1949 | — |
+> | `pl_s13_native` | **0.411** | 2.137 | **0.1931** | **−0.0024 (5.9σ)** |
+> | `pl_cum_cmb` | 0.440 | **1.731** | **0.1907** | — |
+> | `pl_s13_cmb` | 0.442 | 2.127 | 0.1915 | **+0.0008 (3.2σ)** |
+>
+> The mechanism is in the Aimless logs, and it is double-correction. The
+> `native` modes pin Aimless's own correction (`SDCORRECTION NOREFINE FULL
+> 1.0 0.0 0.0`), so PL's σ alone sets the weights — and there the binned
+> model is worth 0.0024 in Rfree and 0.019 in outer CC½. The `scale-cmb`
+> mode lets Aimless *refine* `SdFac·√(σ² + SdB·I + (SdAdd·I)²)` on top. On
+> `pl_cum` it fitted `SdFac 0.68, SdB 0.69, SdAdd −0.0319` — a **negative**
+> `SdAdd`, i.e. it had to take intensity-proportional variance back out, and
+> `ISa` came out degenerate at 0.0. On `pl_s13` it fitted `0.93, 0.08,
+> 0.0126` with `ISa 85.6`: near-identity, physically sensible, `ISa`
+> measurable for the first time. **Step 3 demonstrably fixed the σ model**,
+> and that cost 0.0008 of Rfree, because Aimless's global refit of a *bad*
+> σ model happened to weight this data slightly better than our per-bin
+> refit of a good one.
+>
+> Two things follow, and only the first is a judgement call:
+>
+> - Aimless's form carries a **linear `SdB·I` term that ours does not**, and
+>   it fitted that term large (0.69) on `pl_cum`. `σ'² = a(σ² + b·I²)` cannot
+>   represent it. That, not the binning, is the remaining gap — and it is
+>   consistent with `b` saturating at `b_max = 1e-2` in the outer bins,
+>   a bound that binds. Adding `c·I` is the next error-model change.
+> - Do not read the fixed χ² as licence to keep a change that loses Rfree.
+>   The σ model is now right *and* worth 0.0008 against us on the merge path
+>   we ship, which is the same shape of result as Lever A (Stage 3 item 9):
+>   a measure improved, the refinement not.
+>
+> **4. The mechanism, from the Aimless logs: a resolution-dependent σ
+> rescale wrecks a downstream scaling model, and `a` at low resolution is
+> not a σ error at all.** Aimless's COMBINE optimisation runs *before*
+> scaling, on raw R-meas, and it reaches the identical verdict on both runs
+> — `Imid = 1`, outer R-meas **1.7166** against **1.7173**. The intensities
+> are the same to four digits. The whole 1.731 → 2.127 difference therefore
+> appears inside the scaling pass, and σ is the only thing that differs
+> going in. For `pl_cum` the final outer R-meas (1.731) is essentially its
+> pre-scaling value; for `pl_s13` scaling pushed 1.717 to 2.127.
+>
+> Aimless solves its scale and B factors by least squares weighted `1/σ²`,
+> and the two columns' fitted `a` are not alike. From the 2400-frame log,
+> eight equal-count bins, low resolution first:
+>
+> | `d_min` | 2.74 | 2.17 | 1.90 | 1.72 | 1.60 | 1.50 | 1.40 | 1.16 |
+> | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+> | `a` (SIGI) | 1.118 | 0.907 | 0.850 | 0.614 | 0.533 | 0.498 | 0.451 | 0.379 |
+> | `a` (SIGIPR) | **3.932** | 1.695 | 1.210 | 0.688 | 0.488 | 0.393 | 0.302 | 0.238 |
+>
+> **The inflation is entirely the profile column's.** On summation, `a`
+> never exceeds 1.12 and the swing is 2.9×: the fit only ever *shrinks* σ,
+> at high resolution, which is a real correction — and that is why binning
+> the summation column is worth 0.0024 of Rfree on the `native` path. On the
+> profile column `a` runs **3.93 to 0.24**, a 16.6-fold swing in weight
+> across resolution inside one scale model, so the scale refinement is
+> dragged towards the outer shells and misfits. The split by column is
+> therefore principled, not a coincidence of this dataset.
+>
+> And that low-resolution `a = 3.93` is the tell. The fit attributes *all*
+> leave-one-out scatter to σ, but the scatter is `σ² + (systematic error)²`.
+> At low resolution the data are strong, counting error is negligible, and
+> what remains is PL's **scaling** error — absorption and decay it does not
+> model. Inflating σ by 2× there does not describe the measurement; it tells
+> the merging program the strongest, best-measured data are unreliable,
+> which is exactly backwards. XDS behaves the same way for the same reason:
+> its SDCORRECTION fits the same scatter, and its outer R-meas (2.469) is
+> the worst of the four programs while its overall R-meas (0.150) is among
+> the best. DIALS, whose σ Aimless left alone (`SdFac 1.00`), has the best
+> outer R-meas at 1.421.
+>
+> So χ² ≈ 1 in every shell is the wrong objective on its own: it is
+> satisfiable by folding systematic error into σ. Candidate repairs, none
+> yet measured:
+>
+> - **Cap `a` at 1** (σ may be corrected downward freely, upward only where
+>   the excess cannot be systematic), or fit only where counting statistics
+>   dominate.
+> - **Add the linear `c·I` term** so the model can represent what Aimless
+>   fitted as `SdB = 0.69`, instead of forcing `b` into its `b_max = 1e-2`
+>   bound — which it hits in five of the eight summation bins and five of
+>   the eight profile bins above. That bound binds.
+> - **Fix the low-resolution scaling error itself** rather than insuring
+>   against it in σ — the honest repair, and Stage 2's territory.
+>
+> **Decision:** step 1 ships. Binned fitting on the **summation** column
+> ships too — it only shrinks σ, and it is worth 0.0024 of Rfree where
+> nothing downstream re-fits σ. The **profile** column's fit is kept but
+> made opt-in, `ERRORMODEL PROFILE ON`, default off: it is the half that
+> inflates low-resolution σ four-fold and costs 0.0008 of Rfree on the
+> merge path we ship. Same shape as Lever A (Stage 3 item 9) — a measure
+> improved, the refinement not — but narrower, because here the measurement
+> says *which half* to keep.
+>
+> **5. Step 2, first half: the existing `PROFILE 3D` path is not the
+> DIALS-style alternative, and is rejected.** `PROFILE 3D` is switchable
+> from the input file, so it cost nothing to test: 300 frames, same binary,
+> one extra keyword. It is worse on the only thing step 2 is for — the
+> profile column's scale:
+>
+> | shell | `PROFILE 2D` | `PROFILE 3D` |
+> | --- | --- | --- |
+> | 20–6 Å | 1.362 | 1.321 |
+> | 4–3 Å | 1.284 | 0.997 |
+> | 2.0–1.8 Å | 1.048 | 0.620 |
+> | 1.65–1.50 Å | 0.977 | 0.468 |
+> | 1.40–1.30 Å | **0.939** | 0.391 |
+> | mean \|1 − r\| | **0.133** | 0.324 |
+> | spread | **0.428** | 0.976 |
+>
+> Three reasons it was never going to be the answer, now on the record:
+>
+> - It is **not a reciprocal-space profile**. `Profile3dFitter` learns a
+>   Rossmann profile per `NMASKS` tile in detector `(col, row, φ)`, so it
+>   inherits exactly the learner-starvation problem of the 2D path. DIALS's
+>   advantage comes from transforming each shoebox into a frame where the
+>   spot shape is approximately invariant, which lets strong low-resolution
+>   reflections inform the profile at the edge. Nothing here does that.
+> - `ControlSession` configures it with `learn_min_isigi = 8.0` and
+>   `min_learners = 1000`, so in practice it uses **one global profile** —
+>   the worst case for a resolution-dependent width.
+> - It **integrates frames serially** and keys its shoeboxes on a
+>   deduplicated HKL map (199 966 predictions against the standard path's
+>   1 433 263 on the same 300 frames). It is a different ledger, not a
+>   drop-in comparison, and it cannot run the 2400-frame sweep.
+>
+> Step 2's remaining half — a profile model that needs no per-region
+> learners — is therefore still open, and item 6 says what the measurement
+> now points it at.
+>
+> **6. Step 2, second half: `ΣIPR/ΣI` is a *readable* diagnostic, and it
+> says the profile in use is the wrong width.** For a profile `P` fitted by
+> least squares to a true spot shape `Q`, with `Q` normalised over the peak
+> box, the fitted intensity comes out as
+>
+>     IPR / I = (Q·P) · ΣP / (P·P)
+>
+> — invariant to `P`'s normalisation, equal to 1 when `P = Q`, and for
+> Gaussians of width `σ_q`, `σ_p` equal to **`2σ_p² / (σ_q² + σ_p²)`**. So
+> the ratio is not just a symptom: it reads as a width mismatch, above 1
+> where the profile in use is too *broad* for the spot and below 1 where too
+> *narrow*.
+>
+> PL measures the true widths itself, and prints them every block —
+> `SIGMA_XY` at nine detector positions: **1.15 px** nearest the beam
+> centre, 1.33–1.77 px at the edge midpoints, **2.07 px** in the far corner,
+> count-weighted mean 1.39 px. Put one detector-average profile of 1.39 px
+> through the formula and it predicts **1.19** at low resolution and **0.80**
+> at the edge. Measured on the 2400-frame run: **1.27** and **0.85**. Both
+> ends, from independently measured widths, within 0.06.
+>
+> The prediction that follows is testable without touching a line of code,
+> because `NMASKS` is an input-file keyword: finer tiles mean more local
+> widths, so the trend should flatten. On 300 frames it does, monotonically:
+>
+> | shell | 5×5 | 9×9 | 13×13 |
+> | --- | --- | --- | --- |
+> | 20–6 Å | 1.362 | 1.328 | 1.250 |
+> | 2.50–2.20 Å | 1.061 | 1.117 | 1.127 |
+> | 1.65–1.50 Å | 0.977 | 1.022 | 1.044 |
+> | 1.50–1.40 Å | 0.935 | 0.993 | 1.014 |
+> | 1.40–1.30 Å | 0.939 | 0.970 | 0.975 |
+> | **spread** | 0.428 | 0.359 | **0.312** |
+> | mean \|1 − r\| | 0.133 | 0.128 | 0.127 |
+>
+> **Read both numbers.** The spread — the resolution *trend*, which is what
+> the width argument predicts — falls monotonically and by a quarter. The
+> mean barely moves, because the whole curve shifts *up*: the outer shells
+> come to 1.0 while the middle ones overshoot it. Finer tiling fixes the
+> trend and not the level.
+>
+> So there are two defects, not one:
+>
+> - **A resolution-dependent trend**, explained quantitatively by profile
+>   width against spot width, and reduced by finer tiling. The principled
+>   form of this fix is a **width-invariant profile**: splat each learner at
+>   offsets divided by its own local measured width, learn one shape, and
+>   scale it back per reflection. That is a contained change to the splat
+>   and evaluation coordinates in `StandardProfile.cpp`, it needs *three*
+>   parameters where the present scheme needs a 9×9×n_φ grid per tile, and
+>   it is the mechanism DIALS gets its outer-shell CC½ from — without
+>   DIALS's full reciprocal-space transform.
+> - **A near-constant `IPR > I` level of roughly 10 %**, cause open. Ruled
+>   out so far: the aperture correction (applied to both columns
+>   identically, so it cancels), `P`'s normalisation (algebraically
+>   invariant, shown above), and peak-box truncation. A background plane
+>   biased *high* by `δ` per pixel would do it — summation loses `81δ`
+>   against profile fitting's `δ/ΣP²` ≈ `4πσ²δ` — and has the right sign and
+>   the right resolution dependence, but needs a `δ` far too large to be
+>   credible on strong low-resolution spots. Not yet explained.
+
 ### 2.7 Stage 5: spot shape at high angle
 
 DIALS models the 0.45 mm silicon sensor; PL does not. At 1.5 Å the beam

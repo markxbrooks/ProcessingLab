@@ -1063,6 +1063,19 @@ void ControlSession::apply_keyword(
         state_.phi_offset_deg = require_double(args[0], "PHI_OFFSET");
         return;
     }
+    if (key == "ERRORMODEL") {
+        // ERRORMODEL PROFILE ON|OFF: also fit and apply the error model on
+        // the profile column (IPR / SIGIPR). Default off -- see the comment
+        // at the call site in CORRECT.
+        if (args.size() >= 1 && upper(args[0]) == "PROFILE") {
+            state_.error_model_profile =
+                args.size() < 2 || upper(args[1]) == "ON";
+            return;
+        }
+        throw std::invalid_argument(
+            "CONTROL ERRORMODEL: expected PROFILE ON|OFF"
+        );
+    }
     if (key == "APERTURE") {
         // APERTURE ON|OFF: divide intensities by the fraction of the spot
         // flux the measured peak box encloses (default ON).
@@ -3418,7 +3431,9 @@ ControlGoResult ControlSession::go(
                           << ")\n";
             } else {
                 const std::size_t n_em = diffraction::apply_error_model(
-                    state_.last_integrated_reflections, em
+                    state_.last_integrated_reflections, em,
+                    diffraction::ErrorModelColumn::Summation,
+                    &corrected_crystal
                 );
                 std::cout << "\n ERROR MODEL: σ'^2 = a(σ^2 + b·I^2)  a="
                           << std::scientific << std::setprecision(3) << em.a
@@ -3428,6 +3443,69 @@ ControlGoResult ControlSession::go(
                           << " groups; mean Chi^2 after fit = "
                           << std::setprecision(2) << em.mean_chi2
                           << "\n   applied to " << n_em << " SIGI values\n";
+                if (!em.bin_a.empty()) {
+                    std::cout << "   ERROR_MODEL_BINS columns=d_min_A,a,b,n\n";
+                    for (std::size_t i = 0; i < em.bin_a.size(); ++i) {
+                        std::cout << "     " << std::setw(7)
+                                  << std::setprecision(2) << em.bin_dmin_A[i]
+                                  << ' ' << std::scientific
+                                  << std::setprecision(3) << em.bin_a[i] << ' '
+                                  << em.bin_b[i] << std::fixed << ' '
+                                  << em.bin_n[i] << '\n';
+                    }
+                }
+            }
+            // The profile column can have its own fit (ERRORMODEL PROFILE
+            // ON). Profile σ is counting statistics only, so it misses
+            // model inadequacy at low resolution and is too pessimistic at
+            // high: χ²(IPR) ran 7.15 at 20-6 Å to 0.22 at 1.4-1.3 Å while
+            // the corrected χ²(I) sat inside 0.54-1.30.
+            //
+            // Off by default even so. Fitting it brought χ²(IPR) inside
+            // 0.53-0.98 and made Aimless's own refined correction sane for
+            // the first time (SdFac 0.93, SdAdd +0.013, ISa 85.6, against
+            // 0.68 and a *negative* -0.032 with ISa degenerate) -- and cost
+            // 0.0008 of Rfree at 1.30 Å, paired on four free sets, because
+            // the merge we ship lets Aimless refine its own σ model on top
+            // and a resolution-dependent rescale distorts the weights of
+            // its scale fit (COMPARISON_PLAN Stage 4 items 3 and 4).
+            if (state_.error_model_profile) {
+                diffraction::ErrorModelSettings ps;
+                ps.column = diffraction::ErrorModelColumn::Profile;
+                const auto emp = diffraction::fit_error_model(
+                    corrected_crystal, state_.last_integrated_reflections, ps
+                );
+                if (!emp.ok) {
+                    std::cout << " ERROR MODEL (IPR): not applied ("
+                              << emp.reason << ")\n";
+                } else {
+                    const std::size_t n_p = diffraction::apply_error_model(
+                        state_.last_integrated_reflections, emp,
+                        diffraction::ErrorModelColumn::Profile,
+                        &corrected_crystal
+                    );
+                    std::cout << " ERROR MODEL (IPR): a=" << std::scientific
+                              << std::setprecision(3) << emp.a << "  b="
+                              << emp.b << std::fixed << "  mean Chi^2 after = "
+                              << std::setprecision(2) << emp.mean_chi2
+                              << "; applied to " << n_p << " SIGIPR values\n";
+                    if (!emp.bin_a.empty()) {
+                        std::cout
+                            << "   ERROR_MODEL_BINS (IPR) "
+                               "columns=d_min_A,a,b,n\n";
+                        for (std::size_t i = 0; i < emp.bin_a.size(); ++i) {
+                            std::cout << "     " << std::setw(7)
+                                      << std::setprecision(2)
+                                      << emp.bin_dmin_A[i] << ' '
+                                      << std::scientific
+                                      << std::setprecision(3) << emp.bin_a[i]
+                                      << ' ' << emp.bin_b[i] << std::fixed
+                                      << ' ' << emp.bin_n[i] << '\n';
+                        }
+                    }
+                }
+            }
+            if (em.ok) {
                 const auto q = diffraction::compute_data_quality(
                     corrected_crystal, state_.last_integrated_reflections,
                     state_.dmax_A, state_.dmin_A
@@ -3713,9 +3791,20 @@ ControlGoResult ControlSession::go(
         bool ok{false};
     };
 
-    // Standard-profile learners pooled from the previous block (read-only
-    // inside the OpenMP region), so each frame's profiles average ~25
-    // frames of strong spots as MOSFLM / XDS do, not one frame's.
+    // Standard-profile learners pooled across every block so far (read-only
+    // inside the OpenMP region), as MOSFLM / XDS average over a block of
+    // images rather than one frame.
+    //
+    // Pooling only the previous ~25 frames starves the outer shells. On
+    // thaumatin, at the learn_min_isigi = 3 this path sets, the learner rate
+    // is 28.2 per frame at 4-3 Å but 4.93 at 1.80-1.65 Å, 1.57 at
+    // 1.65-1.50 Å, 0.14 at 1.50-1.40 Å and 0.01 beyond. A 25-frame window
+    // therefore yields 123, 39, 3.5 and 0.25 learners over the whole
+    // detector annulus -- which the n_bins_x × n_bins_y tiling then splits
+    // 25 ways, so no outer tile reaches the 32 a slot needs. Every
+    // reflection beyond ~1.8 Å was fitted with the global profile, which
+    // the 3-4 Å spots dominate, and ΣIPR/ΣI fell to 0.55 by 1.4 Å
+    // (COMPARISON_PLAN Stage 4 step 1).
     std::shared_ptr<const diffraction::ProfileAccumulator> profile_prior;
     const auto pool_profiles = [&](const auto& outs) {
         auto acc = std::make_shared<diffraction::ProfileAccumulator>();
@@ -3723,6 +3812,9 @@ ControlGoResult ControlSession::go(
             if (o.ok) {
                 acc->add(o.result.profile_learned);
             }
+        }
+        if (profile_prior) {
+            acc->add(*profile_prior);
         }
         if (!acc->empty()) {
             profile_prior = std::move(acc);
