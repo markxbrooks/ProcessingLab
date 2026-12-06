@@ -49,6 +49,37 @@ void plant_gaussian(
     }
 }
 
+void plant_elliptical(
+    DiffractionImage& image,
+    int c0,
+    int r0,
+    double sig_x,
+    double sig_y,
+    double amp,
+    int radius
+) {
+    const int w = image.metadata.width;
+    for (int dr = -radius; dr <= radius; ++dr) {
+        for (int dc = -radius; dc <= radius; ++dc) {
+            const int c = c0 + dc;
+            const int r = r0 + dr;
+            if (c < 0 || r < 0 || c >= w || r >= image.metadata.height) {
+                continue;
+            }
+            const double weight = std::exp(
+                -static_cast<double>(dc * dc) / (2.0 * sig_x * sig_x) -
+                static_cast<double>(dr * dr) / (2.0 * sig_y * sig_y)
+            );
+            const std::size_t idx =
+                static_cast<std::size_t>(r) * static_cast<std::size_t>(w) +
+                static_cast<std::size_t>(c);
+            image.pixels[idx] = static_cast<std::int32_t>(
+                static_cast<double>(image.pixels[idx]) + amp * weight
+            );
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -231,6 +262,76 @@ int main() {
     const double b_on = on[12].profile_intensity / on[12].summation_intensity;
     CHECK(std::fabs(b_on - 1.0) < 0.10);
     CHECK(std::fabs(b_on - 1.0) < std::fabs(b_off - 1.0));
+
+    // Radial frame: one slot, two azimuths, radial elongation.
+    //
+    // The beam sits at (32, 32). One spot is directly above it and
+    // elongated along rows, the other directly left and elongated along
+    // columns -- the same shape in each spot's own radial frame, and
+    // perpendicular shapes in the lab frame.
+    //
+    // The populations have to be *lopsided* for this to test anything.
+    // With equal numbers the azimuthal average is unbiased for both, and
+    // exactly so: `p = (q1 + q2)/2` gives `p·q1 = p·q2 = p·p` by symmetry,
+    // so `(p·q_i)/(p·p) = 1` for each spot, not just on average. That is
+    // the general identity -- a profile learned from a population is
+    // self-unbiased on that population -- and it is why averaging over
+    // azimuth is *not* the source of the residual `IPR > I` level
+    // (COMPARISON_PLAN §2.6 item 15). So learn twelve spots at one azimuth
+    // and fit one at the other, which is the case that does bite: the
+    // shared profile is then the wrong shape for the odd spot in the lab
+    // frame and the right one in its radial frame.
+    DiffractionImage image4;
+    image4.metadata = image.metadata;
+    image4.pixels.assign(64u * 64u, 50);
+    plant_elliptical(image4, 32, 12, 0.9, 1.9, 700.0, 8);  // radial = rows
+    plant_elliptical(image4, 12, 32, 1.9, 0.9, 700.0, 8);  // radial = columns
+    // Same shape in each spot's own radial frame: (tangential, radial) =
+    // (0.9, 1.9) for both.
+
+    std::vector<PredictedReflection> preds4;
+    auto add4 = [&](int h, int col, int row) {
+        PredictedReflection p;
+        p.h = h;
+        p.k = 0;
+        p.l = 0;
+        p.x_mm = (col - 32) * 0.1;
+        p.y_mm = (row - 32) * 0.1;
+        preds4.push_back(p);
+    };
+    for (int i = 0; i < 12; ++i) {
+        add4(i + 1, 32, 12);
+    }
+    add4(101, 12, 32);
+
+    StandardProfileSettings ps4 = ps;
+    ps4.box.peak_half_px = 5;
+    ps4.n_bins_x = 1;
+    ps4.n_bins_y = 1;
+    ps4.min_learners = 3;  // min_fine = 12 at oversample 4; 14 learners
+    const IntegrationRequest ireq4{image4, det, preds4, iset};
+    ps4.radial_frame = false;
+    const auto lab = StandardProfileFitter{}.fit(ireq4, ps4);
+    ps4.radial_frame = true;
+    const auto rad = StandardProfileFitter{}.fit(ireq4, ps4);
+    CHECK_EQ(lab.size(), 13u);
+    CHECK_EQ(rad.size(), 13u);
+    CHECK(lab[12].profile_ok);
+    CHECK(rad[12].profile_ok);
+    CHECK(lab[12].summation_intensity > 0.0);
+    // The odd spot out: a profile learned perpendicular to it reads it low
+    // -- (q_a·q_b)/(q_a·q_a) = 0.0360/0.0465 = 0.77 for these two shapes.
+    const double odd_lab =
+        lab[12].profile_intensity / lab[12].summation_intensity;
+    const double odd_rad =
+        rad[12].profile_intensity / rad[12].summation_intensity;
+    CHECK(odd_lab < 0.90);
+    CHECK(std::fabs(odd_rad - 1.0) < std::fabs(odd_lab - 1.0));
+    // And the twelve that own the slot are not made worse by the rotation.
+    const double own_lab = lab[0].profile_intensity / lab[0].summation_intensity;
+    const double own_rad = rad[0].profile_intensity / rad[0].summation_intensity;
+    CHECK(std::fabs(own_lab - 1.0) < 0.10);
+    CHECK(std::fabs(own_rad - 1.0) < 0.10);
 
     return mosflm_test::finish("standard_profile");
 }

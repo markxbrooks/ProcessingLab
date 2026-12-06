@@ -709,6 +709,16 @@ void ControlSession::apply_keyword(
                 state_.profile_3d = false;
                 return;
             }
+            if (u0 == "FLUXWEIGHT") {
+                state_.profile_flux_weight =
+                    args.size() < 2 || upper(args[1]) == "ON";
+                return;
+            }
+            if (u0 == "RADIALFRAME") {
+                state_.profile_radial_frame =
+                    args.size() < 2 || upper(args[1]) == "ON";
+                return;
+            }
             if (u0 == "WIDTHNORM") {
                 state_.profile_width_norm =
                     args.size() < 2 || upper(args[1]) == "ON";
@@ -3011,9 +3021,22 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     profile.n_bins_x = state_.nmasks_x;
     profile.n_bins_y = state_.nmasks_y;
     profile.width_norm = state_.profile_width_norm;
+    profile.radial_frame = state_.profile_radial_frame;
+    profile.flux_weighted = state_.profile_flux_weight;
     if (state_.profile_width_norm) {
         profile.radial_sigma = state_.radial_sigma;
         profile.width_gamma = state_.profile_width_gamma;
+        if (!state_.radial_sigma && !warned_no_radial_sigma_) {
+            // PEAKHALF (and SPOT-derived box sizing) skip the strong-spot
+            // probe the curve is measured on, and without a curve
+            // width normalisation is silently a no-op. Say so rather than
+            // let a run look like it used it.
+            warned_no_radial_sigma_ = true;
+            std::cout << "  WARNING: PROFILE WIDTHNORM is on but no radial"
+                      << " sigma curve was measured (PEAKHALF pins the box"
+                      << " and skips the probe); profiles are not"
+                      << " width-normalised.\n";
+        }
     }
 
     refinement::PostRefinementSettings postref;

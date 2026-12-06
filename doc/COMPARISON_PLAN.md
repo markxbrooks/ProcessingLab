@@ -1778,6 +1778,121 @@ The combination happens at merge time. `I` stays summation.
 > the pixel's own 0.29 px would make the curve independent of the probe
 > range; it is not done.
 
+> **15. Five hypotheses for the level, all refuted by measurement, and one
+> identity that explains why.** With the width trend gone, `ΣIPR/ΣI` still
+> read 1.11–1.20 in the inner and mid shells and 0.94–0.97 in the outer
+> ones, worst at 4–3 Å (1.198) — a shell where `scl ≈ 1.06`, so width
+> normalisation had barely touched it. Ruled out, in order:
+>
+> 1. **A normalisation of `P`.** Cannot be: the fit is algebraically
+>    invariant to scaling `P`, so `ΣP ≠ 1` — including from aliasing a
+>    0.37 px spot onto a 1 px lattice — produces nothing.
+> 2. **Positional scatter.** Learners splatted at predicted centres make
+>    `P` exactly the scatter-averaged `⟨Q_e⟩`, so the ensemble fit is
+>    unbiased. The comment in `StandardProfile.cpp` already said so.
+> 3. **The profile tail's zero clip.** Real, measured, and a *tenth* of it
+>    (item 13).
+> 4. **Azimuthal averaging inside a tile.** The central tile of a 5×5 grid
+>    spans every azimuth, and spots away from the beam are radially
+>    elongated, so averaging looked like it must give an isotropically
+>    broader shape. Refuted twice. Empirically: with width normalisation
+>    on, 5×5 → 9×9 → 13×13 leaves the level alone (20–6 Å 1.220 → 1.231 →
+>    1.217) and the mean *worsens*, 0.138 → 0.145 → 0.148. Analytically by
+>    the identity below.
+> 5. **The box mismatch.** `MeasIntegrator` integrates each spot over its
+>    own tile's half-box (`half_box_map->at(col, row)`) while
+>    `derive_peak_half` sizes the profile box to the **largest** tile, for
+>    every spot — so `I` comes from ±2 px in the inner tiles and `IPR`
+>    from ±4, and both are then divided by the same per-tile aperture
+>    factor. A genuine asymmetry, radial by construction, and *not* the
+>    cause: `PEAKHALF 4` makes the mismatch exactly zero and the inner
+>    shells still read 1.320. (The uniform box is worse overall, spread
+>    0.428 → 0.593: the per-tile box was doing real work.)
+>
+> **The identity.** For a profile `p` that is the mean shape of a
+> population `{q_i}`, `(p·q_i)/(p·p)` averages to exactly 1 over that
+> population — and in a symmetric two-member case it is 1 for *each*
+> member, not merely on average: `p = (q₁+q₂)/2` gives `p·q₁ = p·q₂ = p·p`.
+> For the two perpendicular ellipses in the unit test, `q₁·q₁ = 0.04653`
+> and `q₁·q₂ = 0.03601`, so `p·q₁ = 0.04127 = p·p`. A profile is
+> self-unbiased on whatever population it averages, whichever way that
+> population is spread — over azimuth, over position, over anything.
+>
+> That is what makes the next measurement the decisive one, and it is
+> cheap: **if the profile reads its own learners high, the fault is in how
+> they are pooled, not in which spots are pooled.** Unweighted mean of
+> `IPR/I` restricted to `I/σ > 3`, by shell: **1.107, 1.169, 1.184** in the
+> inner three, the same at `I/σ > 10`. The identity is broken. Not a
+> population mismatch — an estimator.
+>
+> **16. The pooling estimator was biased, and that was the level.**
+> Instrumented on thaumatin's central tile — the learned profile `p` next
+> to the flux-weighted mean shape of the spots it fits, splatted
+> identically:
+>
+> | | σ_x | σ_y |
+> | --- | --- | --- |
+> | `p`, as pooled | 1.071 | 1.215 |
+> | `q` over its own learners, flux-weighted | 1.010 | 1.158 |
+> | `q` over every fitted spot, flux-weighted | 1.094 | 1.209 |
+>
+>     (p·q_learn)/(p·p)                 = 1.0972
+>     (p·q_all)/(p·p)                   = 1.0612
+>     (q_learn·q_all)/(q_learn·q_learn) = 0.9661
+>
+> The profile reads its own learners **9.7% high**, and `q_learn/p` by
+> radius is 1.204 at r = 0, 1.006 at r = 1, then 0.836 and 0.768: `p` has a
+> depressed peak and inflated tails. It is too *broad*.
+>
+> The cause is the estimator. Each learner was normalised by its own box
+> volume and the profile was their **unweighted** mean. A learner's volume
+> is noisy, and a weak learner divided by a small noisy volume is a flat,
+> noisy pattern that counts for exactly as much as a strong one — so the
+> pooled shape is pulled flat. The unbiased estimator is flux-weighted,
+> `Σ(od − bg) / Σvolume`, and the last line of the table is what it would
+> have cost: 3.4% the *other* way, from the genuine (and much smaller)
+> difference between the learner and fitted populations.
+>
+> This showed up twice, the first time as a reductio: a probe that averaged
+> per-spot normalised shapes over *all* spots, learners and not, produced
+> σ = 1.55 × 1.62 against the profile's 1.07 × 1.21 and a halo with
+> `q/p` = 6.8 at r = 5. That is the same bias with the I/σ ≥ 3 cut removed,
+> and it is why the flux-weighted form is the only one worth comparing
+> against.
+>
+> `PROFILE FLUXWEIGHT ON`, on 300 frames, on top of width normalisation:
+>
+> | | mean \|1 − r\| | spread | 20–6 Å | 4–3 Å | 1.40–1.30 Å |
+> | --- | --- | --- | --- | --- | --- |
+> | `pl_s14` baseline | 0.133 | 0.428 | 1.362 | 1.284 | 0.939 |
+> | + widthnorm | 0.138 | 0.232 | 1.220 | 1.283 | 1.083 |
+> | **+ flux weight** | **0.072** | **0.133** | **1.079** | **1.158** | 1.089 |
+> | + radial frame only | 0.139 | 0.233 | 1.212 | 1.285 | 1.061 |
+> | + both | 0.076 | 0.125 | 1.090 | 1.162 | 1.066 |
+>
+> Both numbers halved again. Against the baseline the trend is down 69% and
+> the mean 46%.
+>
+> **`PROFILE RADIALFRAME` is a measured null, and the identity is why.**
+> Rotating every offset into the spot's own radial frame before splatting
+> and sampling — so radial elongation is the profile's +x instead of being
+> averaged over azimuth — moves `ΣIPR/ΣI` by 0.001 (mean 0.138 → 0.139,
+> spread 0.232 → 0.233). With flux weighting it is a wash: a slightly
+> better spread, 0.133 → 0.125, for a slightly worse mean, 0.072 → 0.076,
+> and a grid √2 larger in each axis. Kept as a keyword, off, the way
+> `SCALE DECAY` was: it is the right mechanism for a detector whose spots
+> really are strongly elongated, and this one's are not. Its unit test
+> earns its place by demonstrating the identity rather than the feature —
+> equal populations at two azimuths are fitted exactly right by their own
+> average, and only a *lopsided* pair (twelve learners at one azimuth, one
+> spot fitted at the other, read 0.77 in the lab frame) shows the rotation
+> doing anything at all.
+>
+> One wart fixed in passing: `PEAKHALF` pins the box and skips the
+> strong-spot probe, so `PROFILE WIDTHNORM ON` silently did nothing
+> alongside it — two runs that differed only by the keyword came out
+> byte-identical. It now warns.
+
 ### 2.7 Stage 5: spot shape at high angle
 
 DIALS models the 0.45 mm silicon sensor; PL does not. At 1.5 Å the beam

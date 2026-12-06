@@ -191,6 +191,8 @@ void ProfileAccumulator::add(const ProfileAccumulator& other) {
         other.oversample != oversample ||
         other.n_bins_x != n_bins_x || other.n_bins_y != n_bins_y ||
         other.ref_sigma != ref_sigma ||
+        other.radial_frame != radial_frame ||
+        other.flux_weighted != flux_weighted ||
         other.region_sum.size() != region_sum.size() ||
         other.global_sum.size() != global_sum.size()) {
         return;
@@ -286,11 +288,15 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         }
         max_scale = std::min(max_scale, kMaxStretch);
     }
+    // A rotated square box reaches its corners, so the grid needs the
+    // diagonal; without the margin ``FineGrid::sample`` would clamp those
+    // corners onto the edge cells.
+    const double rot_margin = settings.radial_frame ? std::sqrt(2.0) : 1.0;
     const int grid_half =
-        radial != nullptr
-            ? static_cast<int>(
-                  std::ceil((static_cast<double>(peak_half) + 0.5) * max_scale)
-              )
+        radial != nullptr || settings.radial_frame
+            ? static_cast<int>(std::ceil(
+                  (static_cast<double>(peak_half) + 0.5) * max_scale * rot_margin
+              ))
             : peak_half;
     const FineGrid grid(grid_half, S);
     const std::size_t nf = grid.size();
@@ -302,6 +308,14 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     std::vector<int> region(static_cast<std::size_t>(n));
     // Offsets are multiplied by this (1 unless width-normalised).
     std::vector<double> scl(static_cast<std::size_t>(n), 1.0);
+    // ...then rotated by this (identity unless in the radial frame).
+    std::vector<double> ca(static_cast<std::size_t>(n), 1.0);
+    std::vector<double> sa(static_cast<std::size_t>(n), 0.0);
+    double beam_col = 0.0;
+    double beam_row = 0.0;
+    if (settings.radial_frame) {
+        to_pixel_f(detector, iset, 0.0, 0.0, beam_col, beam_row);
+    }
     // Rings of 2θ (8° wide) after the tiles: spot size varies mainly with
     // radius, so a tile short of learners falls back to its ring before the
     // global profile (dominated by sharp low-angle spots).
@@ -327,6 +341,17 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
                 std::pow(ref_sigma / std::max(radial->at(xc, yc), 0.1), gamma),
                 kMinStretch, kMaxStretch
             );
+        }
+        if (settings.radial_frame) {
+            const double rx = xc - beam_col;
+            const double ry = yc - beam_row;
+            const double rr = std::hypot(rx, ry);
+            // Azimuth is undefined at the beam centre; those few 20 Å
+            // reflections keep the lab frame.
+            if (rr > 1.0) {
+                ca[ui] = rx / rr;
+                sa[ui] = ry / rr;
+            }
         }
         const double tth = detector.two_theta_deg(predictions[ui].x_mm, predictions[ui].y_mm);
         ring_idx[ui] = std::clamp(static_cast<int>(tth / 8.0), 0, kRings - 1);
@@ -418,11 +443,28 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
                 // 1/(σx·σy) of the shape value there: undo that, or the
                 // outer cells -- which only sharp spots reach -- would read
                 // high and the pooled shape would grow a tail.
-                const double v =
+                //
+                // ``flux_weighted`` decides what the cell average *is*.
+                // Dividing each learner by its own volume here and taking an
+                // unweighted mean -- the original -- is biased: a weak
+                // learner over a small noisy volume is a flat, noisy pattern
+                // that counts for as much as a strong one, so the pooled
+                // shape comes out too broad, and a profile broader than the
+                // spot reads it high. Measured on thaumatin's central tile,
+                // the profile read its *own learners* 9.7% high, its peak
+                // 20% below their flux-weighted shape and its tails 20-25%
+                // above. Accumulating ``Σ(od − bg)`` against ``Σvolume`` is
+                // the unbiased estimator (COMPARISON_PLAN §2.6 item 16).
+                const double raw_v =
                     local[static_cast<std::size_t>((dr + peak_half) * side + (dc + peak_half))] /
-                    (volume * scl[ui] * scl[ui]);
-                const double x = (dc - fx[ui]) * scl[ui];
-                const double y = (dr - fy[ui]) * scl[ui];
+                    (scl[ui] * scl[ui]);
+                const double v =
+                    settings.flux_weighted ? raw_v : raw_v / volume;
+                const double wnorm = settings.flux_weighted ? volume : 1.0;
+                const double px = (dc - fx[ui]) * scl[ui];
+                const double py = (dr - fy[ui]) * scl[ui];
+                const double x = ca[ui] * px + sa[ui] * py;
+                const double y = ca[ui] * py - sa[ui] * px;
                 // Region and global grids share the splat weights.
                 const double u = grid.cell(x);
                 const double t = grid.cell(y);
@@ -439,11 +481,11 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
                                           (dj ? t - j0 : 1.0 - (t - j0));
                         const auto k = static_cast<std::size_t>(cj * grid.side + ci);
                         region_sum[base + k] += wt * v;
-                        region_w[base + k] += wt;
+                        region_w[base + k] += wt * wnorm;
                         region_sum[rbase + k] += wt * v;
-                        region_w[rbase + k] += wt;
+                        region_w[rbase + k] += wt * wnorm;
                         global_sum[k] += wt * v;
-                        global_w[k] += wt;
+                        global_w[k] += wt * wnorm;
                     }
                 }
             }
@@ -457,6 +499,8 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         learned->half = peak_half;
         learned->grid_half = grid_half;
         learned->ref_sigma = ref_sigma;
+        learned->radial_frame = settings.radial_frame;
+        learned->flux_weighted = settings.flux_weighted;
         learned->oversample = S;
         learned->n_bins_x = n_bins_x;
         learned->n_bins_y = n_bins_y;
@@ -472,6 +516,8 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         prior && !prior->empty() && prior->half == peak_half &&
         prior->grid_half == grid_half && prior->oversample == S &&
         prior->ref_sigma == ref_sigma &&
+        prior->radial_frame == settings.radial_frame &&
+        prior->flux_weighted == settings.flux_weighted &&
         prior->n_bins_x == n_bins_x && prior->n_bins_y == n_bins_y &&
         prior->region_sum.size() == region_sum.size()) {
         for (std::size_t k = 0; k < region_sum.size(); ++k) {
@@ -582,8 +628,10 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         double pr4 = 0.0;
         for (int dr = -peak_half; dr <= peak_half; ++dr) {
             for (int dc = -peak_half; dc <= peak_half; ++dc) {
+                const double px = (dc - fx[ui]) * scl[ui];
+                const double py = (dr - fy[ui]) * scl[ui];
                 const double v = grid.sample(
-                    rs, rw, (dc - fx[ui]) * scl[ui], (dr - fy[ui]) * scl[ui]
+                    rs, rw, ca[ui] * px + sa[ui] * py, ca[ui] * py - sa[ui] * px
                 );
                 P[static_cast<std::size_t>((dr + peak_half) * side + (dc + peak_half))] = v;
                 pr3 += v;

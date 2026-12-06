@@ -44,6 +44,11 @@ struct ProfileAccumulator {
     /// profile was learned width-normalised; 0 when it was not. Pooling
     /// across frames needs the same reference, so it is checked.
     double ref_sigma{0.0};
+    /// Whether offsets were rotated into each spot's radial frame.
+    bool radial_frame{false};
+    /// Whether cells hold ``Σ(od − bg) / Σvolume`` rather than an unweighted
+    /// mean of per-learner unit-volume shapes.
+    bool flux_weighted{false};
     /// [slot][cell] bilinear-splatted learner values and their weights; the
     /// profile is ``sum / w`` per cell. Slots are the ``n_bins_x × n_bins_y`` tiles,
     /// then six 8°-wide rings of 2θ (a tile's fallback).
@@ -113,6 +118,38 @@ struct StandardProfileSettings {
     /// grows a tail that reads the 2.2-2.0 Å shell 1.132 against 1.045
     /// before. Calibrated by ``ipr_scale.py`` flatness.
     double width_gamma{1.0};
+    /// Rotate every offset into the spot's own radial frame before
+    /// splatting and sampling, so the radial direction is always the
+    /// profile's +x.
+    ///
+    /// A spot away from the beam is elongated radially, and a Cartesian
+    /// tile averages over whatever azimuths it covers -- the innermost of
+    /// 25 covers *all* of them. Averaging an elongated shape over azimuth
+    /// gives an isotropically broader one, and a profile broader than the
+    /// spot reads it high: ``(p·q)/(p·p) > 1``. That is what is left in
+    /// ``ΣIPR/ΣI`` once width is normalised away, and it is worst in the
+    /// mid shells, which the central tile holds (COMPARISON_PLAN §2.6
+    /// item 15).
+    ///
+    /// The rotation aligns mosaic/divergence elongation, which is radial,
+    /// and scrambles rocking-curve elongation, whose direction is fixed in
+    /// the lab frame -- so it is expected to pay off near the beam, where
+    /// the φ footprint is smallest and the tiling is worst, and to be
+    /// neutral in outer tiles that already subtend a narrow azimuth.
+    bool radial_frame{false};
+    /// Pool learners as ``Σ(od − bg) / Σvolume`` instead of as an unweighted
+    /// mean of shapes each divided by its own volume.
+    ///
+    /// The unweighted mean is a biased estimator of the common shape: a
+    /// weak learner divided by its own small, noisy volume is a flat noisy
+    /// pattern, and it counts for as much as a strong one, so the pooled
+    /// profile comes out too broad. A profile broader than the spot reads
+    /// it high, which is the near-constant ``IPR > I`` level. Measured on
+    /// thaumatin's central tile, the profile read its *own learners* 9.7%
+    /// high -- peak 20% below their flux-weighted shape, tails 20-25%
+    /// above -- where the flux-weighted estimator would have been 3.4% the
+    /// other way (COMPARISON_PLAN §2.6 item 16).
+    bool flux_weighted{false};
 };
 
 /// Learn peak-shaped standard profiles per detector region, then fit spots.

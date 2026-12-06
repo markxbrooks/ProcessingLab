@@ -323,6 +323,13 @@ struct ControlState {
     bool profile_width_norm{true};
     /// ``PROFILE WIDTHNORM ON <γ>``: exponent on the width ratio.
     double profile_width_gamma{1.0};
+    /// ``PROFILE RADIALFRAME ON``: rotate every offset into the spot's own
+    /// radial frame before learning and fitting, so one shape can hold
+    /// radial elongation instead of a tile averaging it over azimuth
+    /// (COMPARISON_PLAN §2.6 item 15).
+    bool profile_radial_frame{false};
+    /// ``PROFILE FLUXWEIGHT ON``: pool learners as Σ(od − bg) / Σvolume.
+    bool profile_flux_weight{false};
 
     bool findspots_pending{false};
     FindSpotsControlSettings findspots{};
@@ -561,6 +568,8 @@ private:
     int matrix_needed_{0};
     std::vector<double> matrix_buf_;
     std::set<std::string> warned_unknown_;
+    /// PROFILE WIDTHNORM asked for without a measured radial sigma curve.
+    mutable bool warned_no_radial_sigma_{false};
     /// DEFPIX trusted mask of the running PROCESS (row-major, 1 = use).
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask_;
     int defpix_width_{0};
