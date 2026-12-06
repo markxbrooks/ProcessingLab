@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace mosflm::diffraction {
@@ -185,8 +187,10 @@ void ProfileAccumulator::add(const ProfileAccumulator& other) {
         *this = other;
         return;
     }
-    if (other.half != half || other.oversample != oversample ||
+    if (other.half != half || other.grid_half != grid_half ||
+        other.oversample != oversample ||
         other.n_bins_x != n_bins_x || other.n_bins_y != n_bins_y ||
+        other.ref_sigma != ref_sigma ||
         other.region_sum.size() != region_sum.size() ||
         other.global_sum.size() != global_sum.size()) {
         return;
@@ -252,7 +256,43 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     // shape. Integer centring read thaumatin's ~1 px Eiger spots 15% high
     // at low resolution and its weak high-resolution spots ~45% low.
     const int S = std::max(1, settings.oversample);
-    const FineGrid grid(peak_half, S);
+
+    // Width normalisation (``settings.width_norm``): learn and fit in units
+    // of the local spot σ, so the grid holds one shape instead of one per
+    // width. The reference σ and the grid extent must not move between
+    // frames or the pooled learners would be incoherent, so both come from
+    // a curve measured once for the run, never from this frame's spots.
+    const auto* radial = settings.width_norm && settings.radial_sigma &&
+                                 !settings.radial_sigma->empty()
+                             ? &*settings.radial_sigma
+                             : nullptr;
+    double ref_sigma = 0.0;
+    // The grid has to reach as far as the sharpest spot stretches its box in
+    // normalised units, or ``FineGrid::sample`` would clamp that spot's rim
+    // onto the edge cell and hand it a pedestal. Clamping the stretch bounds
+    // the grid, and so the memory a pooled accumulator costs; a measured σ
+    // curve stays well inside it.
+    constexpr double kMaxStretch = 2.0;
+    constexpr double kMinStretch = 0.5;
+    const double gamma = std::clamp(settings.width_gamma, 0.0, 2.0);
+    double max_scale = 1.0;
+    if (radial != nullptr) {
+        ref_sigma = radial->sigma_overall;
+        for (const double sg : radial->sigma) {
+            if (sg > 0.0) {
+                max_scale =
+                    std::max(max_scale, std::pow(ref_sigma / sg, gamma));
+            }
+        }
+        max_scale = std::min(max_scale, kMaxStretch);
+    }
+    const int grid_half =
+        radial != nullptr
+            ? static_cast<int>(
+                  std::ceil((static_cast<double>(peak_half) + 0.5) * max_scale)
+              )
+            : peak_half;
+    const FineGrid grid(grid_half, S);
     const std::size_t nf = grid.size();
 
     std::vector<int> col(static_cast<std::size_t>(n));
@@ -260,6 +300,8 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     std::vector<double> fx(static_cast<std::size_t>(n));
     std::vector<double> fy(static_cast<std::size_t>(n));
     std::vector<int> region(static_cast<std::size_t>(n));
+    // Offsets are multiplied by this (1 unless width-normalised).
+    std::vector<double> scl(static_cast<std::size_t>(n), 1.0);
     // Rings of 2θ (8° wide) after the tiles: spot size varies mainly with
     // radius, so a tile short of learners falls back to its ring before the
     // global profile (dominated by sharp low-angle spots).
@@ -280,6 +322,12 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
             col[ui], row[ui], image.metadata.width, image.metadata.height,
             n_bins_x, n_bins_y
         );
+        if (radial != nullptr) {
+            scl[ui] = std::clamp(
+                std::pow(ref_sigma / std::max(radial->at(xc, yc), 0.1), gamma),
+                kMinStretch, kMaxStretch
+            );
+        }
         const double tth = detector.two_theta_deg(predictions[ui].x_mm, predictions[ui].y_mm);
         ring_idx[ui] = std::clamp(static_cast<int>(tth / 8.0), 0, kRings - 1);
         ring[ui] = n_regions + ring_idx[ui];
@@ -365,11 +413,16 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         const std::size_t rbase = static_cast<std::size_t>(ring[ui]) * nf;
         for (int dr = -peak_half; dr <= peak_half; ++dr) {
             for (int dc = -peak_half; dc <= peak_half; ++dc) {
+                // Normalising the offsets shrinks a broad spot's footprint
+                // in cells, so its per-pixel share of a unit volume is
+                // 1/(σx·σy) of the shape value there: undo that, or the
+                // outer cells -- which only sharp spots reach -- would read
+                // high and the pooled shape would grow a tail.
                 const double v =
                     local[static_cast<std::size_t>((dr + peak_half) * side + (dc + peak_half))] /
-                    volume;
-                const double x = dc - fx[ui];
-                const double y = dr - fy[ui];
+                    (volume * scl[ui] * scl[ui]);
+                const double x = (dc - fx[ui]) * scl[ui];
+                const double y = (dr - fy[ui]) * scl[ui];
                 // Region and global grids share the splat weights.
                 const double u = grid.cell(x);
                 const double t = grid.cell(y);
@@ -402,6 +455,8 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
 
     if (learned != nullptr) {
         learned->half = peak_half;
+        learned->grid_half = grid_half;
+        learned->ref_sigma = ref_sigma;
         learned->oversample = S;
         learned->n_bins_x = n_bins_x;
         learned->n_bins_y = n_bins_y;
@@ -414,7 +469,9 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     }
     // Pool learners from earlier frames (same peak size, sampling, tiling).
     if (const auto& prior = settings.prior;
-        prior && !prior->empty() && prior->half == peak_half && prior->oversample == S &&
+        prior && !prior->empty() && prior->half == peak_half &&
+        prior->grid_half == grid_half && prior->oversample == S &&
+        prior->ref_sigma == ref_sigma &&
         prior->n_bins_x == n_bins_x && prior->n_bins_y == n_bins_y &&
         prior->region_sum.size() == region_sum.size()) {
         for (std::size_t k = 0; k < region_sum.size(); ++k) {
@@ -440,13 +497,18 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     if (global_nlearn < min_fine) {
         seed_sum.assign(nf, 0.0);
         seed_w.assign(nf, 1.0);
-        const double sg = std::max(settings.fallback_sigma_px, 0.3);
+        // In normalised units the shape has σ = the reference σ by
+        // construction, so seed with that rather than the generic default.
+        const double sg = radial != nullptr
+                              ? std::max(ref_sigma, 0.3)
+                              : std::max(settings.fallback_sigma_px, 0.3);
         for (int j = 0; j < grid.side; ++j) {
             for (int ci = 0; ci < grid.side; ++ci) {
-                const double x = (ci + 0.5) / S - peak_half - 0.5;
-                const double y = (j + 0.5) / S - peak_half - 0.5;
+                const double x = (ci + 0.5) / S - grid_half - 0.5;
+                const double y = (j + 0.5) / S - grid_half - 0.5;
                 seed_sum[static_cast<std::size_t>(j * grid.side + ci)] =
-                    std::exp(-(x * x + y * y) / (2.0 * sg * sg)) / (2.0 * 3.14159265358979323846 * sg * sg);
+                    std::exp(-(x * x + y * y) / (2.0 * sg * sg)) /
+                    (2.0 * 3.14159265358979323846 * sg * sg);
             }
         }
     }
@@ -520,7 +582,9 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         double pr4 = 0.0;
         for (int dr = -peak_half; dr <= peak_half; ++dr) {
             for (int dc = -peak_half; dc <= peak_half; ++dc) {
-                const double v = grid.sample(rs, rw, dc - fx[ui], dr - fy[ui]);
+                const double v = grid.sample(
+                    rs, rw, (dc - fx[ui]) * scl[ui], (dr - fy[ui]) * scl[ui]
+                );
                 P[static_cast<std::size_t>((dr + peak_half) * side + (dc + peak_half))] = v;
                 pr3 += v;
                 pr4 += v * v;

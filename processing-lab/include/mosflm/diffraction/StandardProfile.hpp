@@ -4,6 +4,7 @@
 #include "mosflm/diffraction/SummationIntegrator.hpp"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mosflm::diffraction {
@@ -35,9 +36,14 @@ struct ProfileObservation : MeasObservation {
 /// profiles for the next block.
 struct ProfileAccumulator {
     int half{-1};  ///< Peak half-width the profiles were learned at.
+    int grid_half{-1};  ///< Grid half-extent (px, or reference px when width-normalised).
     int oversample{1};  ///< Profile cells per pixel (each axis).
     int n_bins_x{0};
     int n_bins_y{0};
+    /// Reference spot σ (px) the grid coordinates are in units of when the
+    /// profile was learned width-normalised; 0 when it was not. Pooling
+    /// across frames needs the same reference, so it is checked.
+    double ref_sigma{0.0};
     /// [slot][cell] bilinear-splatted learner values and their weights; the
     /// profile is ``sum / w`` per cell. Slots are the ``n_bins_x × n_bins_y`` tiles,
     /// then six 8°-wide rings of 2θ (a tile's fallback).
@@ -81,6 +87,32 @@ struct StandardProfileSettings {
     /// their predicted sub-pixel positions (XDS reflection frame); 1 is the
     /// old integer-pixel profile.
     int oversample{4};
+    /// Spot σ (px) against distance from the beam centre, for
+    /// ``width_norm``. Measured once for a run from strong spots.
+    std::optional<RadialSigmaMap> radial_sigma{};
+    /// Learn and fit in units of each spot's own measured width, so one
+    /// shape serves every detector radius.
+    ///
+    /// Spot width grows with 2θ while a slot averages over a whole detector
+    /// tile -- the innermost of thaumatin's 25 holds every reflection from
+    /// 20 to ~3 Å -- so the shape a slot learns is too broad for its inner
+    /// spots and too narrow for its outer ones: ``ΣIPR/ΣI`` read 1.35 at
+    /// 20-6 Å and 0.93 at 2.0-1.8 Å. Dividing every offset by
+    /// ``radial_sigma`` at the spot takes width out of the shape being
+    /// learned, so one shape describes every radius and is rescaled back to
+    /// each spot's own width (COMPARISON_PLAN §2.6 item 6).
+    bool width_norm{false};
+    /// Exponent on the width ratio: ``scale = (σ_ref / σ_local)^γ``.
+    ///
+    /// ``radial_sigma`` is a *thresholded* second moment of an averaged
+    /// spot, so it tracks the true width only up to a monotone bias -- near
+    /// the beam it reads 0.37 px, below a single pixel's own 0.29. For a
+    /// power-law bias ``σ_est ∝ σ_true^p`` the exponent that cancels it is
+    /// ``γ = 1/p``, which is why this is worth one parameter: at γ = 1 on
+    /// thaumatin the inner spots are stretched too far and the shared shape
+    /// grows a tail that reads the 2.2-2.0 Å shell 1.132 against 1.045
+    /// before. Calibrated by ``ipr_scale.py`` flatness.
+    double width_gamma{1.0};
 };
 
 /// Learn peak-shaped standard profiles per detector region, then fit spots.

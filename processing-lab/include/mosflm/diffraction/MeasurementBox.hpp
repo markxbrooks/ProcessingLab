@@ -115,6 +115,35 @@ struct HalfBoxMap {
     [[nodiscard]] int at(double col, double row) const;
 };
 
+/// Spot σ (px) against distance from the beam centre.
+///
+/// Spot width grows with 2θ, and one detector tile spans a wide range of it
+/// -- on thaumatin the innermost of 25 tiles holds every reflection from 20
+/// to ~3 Å -- so a profile learned over a tile is too broad for the tile's
+/// inner spots and too narrow for its outer ones. ``ΣIPR/ΣI`` read 1.35 at
+/// 20-6 Å and 0.93 at 2.0-1.8 Å for exactly that reason. This is the curve
+/// a profile has to be rescaled along (COMPARISON_PLAN §2.6 item 6).
+struct RadialSigmaMap {
+    double beam_col{0.0};
+    double beam_row{0.0};
+    double r_max{0.0};  ///< Outer edge of the last bin (px).
+    /// Mean σ (px) per equal-width radius bin; ``<= 0`` where unmeasured.
+    std::vector<double> sigma;
+    /// Detector-wide mean σ (px): the reference width, fixed for a run.
+    double sigma_overall{0.0};
+    /// Bins that held enough strong spots to be measured; the rest were
+    /// extrapolated along a line through the outer half of those.
+    int n_measured{0};
+
+    /// σ (px) at pixel (``col``, ``row``): linear between bin centres, the
+    /// nearest populated bin past the ends, ``sigma_overall`` if the curve
+    /// holds nothing.
+    [[nodiscard]] double at(double col, double row) const;
+    [[nodiscard]] bool empty() const {
+        return sigma.empty() || !(sigma_overall > 0.0);
+    }
+};
+
 /// MOSFLM MEAS-inspired measurement-box / background / overlap controls.
 ///
 /// Mirrors the SEPARATION keyword and a simplified BGREJECT / OVERLAP contract
@@ -266,6 +295,12 @@ public:
     /// Also bin spots onto an ``nx`` × ``ny`` detector grid for a 2D aperture
     /// surface and regional σ (call after :meth:`set_axis`).
     void set_grid(int nx, int ny, int width, int height);
+    /// Also bin spots by distance from the beam centre (px), for
+    /// :meth:`sigma_radial` (call before :meth:`add`).
+    void set_beam_radial(double beam_col, double beam_row, int nbins, double r_max);
+    /// Spot σ against distance from the beam centre; ``std::nullopt`` unless
+    /// :meth:`set_beam_radial` was called and enough strong spots arrived.
+    [[nodiscard]] std::optional<RadialSigmaMap> sigma_radial() const;
     /// Fraction of the flux a ±``half_box`` box encloses. Uses the 2D grid
     /// when set, otherwise radial bins from the rotation axis. The total is
     /// the average spot summed to ``window_half − 3`` px (the ring beyond is
@@ -293,6 +328,10 @@ private:
     Acc all_;
     std::vector<Acc> bins_;  ///< Radial bins by distance from the axis.
     std::vector<Acc> grid_;  ///< ``ny_ * nx_`` detector tiles.
+    std::vector<Acc> radial_;  ///< Equal-width bins of beam-centre radius.
+    double rad_bx_{0.0};
+    double rad_by_{0.0};
+    double rad_max_{0.0};
     int nx_{0};
     int ny_{0};
     int det_w_{0};

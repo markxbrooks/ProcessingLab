@@ -536,8 +536,152 @@ void SpotExtentEstimator::add(
                 const int iy = std::clamp(pr * ny_ / det_h_, 0, ny_ - 1);
                 deposit(grid_[static_cast<std::size_t>(iy * nx_ + ix)]);
             }
+            if (!radial_.empty() && rad_max_ > 0.0) {
+                const double dx = static_cast<double>(pc) - rad_bx_;
+                const double dy = static_cast<double>(pr) - rad_by_;
+                const auto nb = static_cast<int>(radial_.size());
+                const int b = std::clamp(
+                    static_cast<int>(std::hypot(dx, dy) / rad_max_ * nb), 0, nb - 1
+                );
+                deposit(radial_[static_cast<std::size_t>(b)]);
+            }
         }
     }
+}
+
+void SpotExtentEstimator::set_beam_radial(
+    double beam_col, double beam_row, int nbins, double r_max
+) {
+    rad_bx_ = beam_col;
+    rad_by_ = beam_row;
+    rad_max_ = r_max;
+    Acc blank;
+    blank.avg.assign(all_.avg.size(), 0.0);
+    blank.cnt.assign(all_.cnt.size(), 0.0);
+    radial_.assign(static_cast<std::size_t>(std::max(nbins, 1)), blank);
+}
+
+std::optional<RadialSigmaMap> SpotExtentEstimator::sigma_radial() const {
+    if (radial_.empty() || !(rad_max_ > 0.0)) {
+        return std::nullopt;
+    }
+    const auto g = extent_of(all_, min_spots_);
+    if (!g) {
+        return std::nullopt;
+    }
+    RadialSigmaMap out;
+    out.beam_col = rad_bx_;
+    out.beam_row = rad_by_;
+    out.r_max = rad_max_;
+    out.sigma_overall = 0.5 * (g->sigma_x + g->sigma_y);
+    // Same quorum as the 5×5 regional boxes: a bin short of it is left
+    // unmeasured and filled from its neighbours in :meth:`RadialSigmaMap::at`.
+    const std::size_t min_bin = std::max<std::size_t>(min_spots_ / 4, 4);
+    out.sigma.reserve(radial_.size());
+    for (const auto& bin : radial_) {
+        const auto reg = extent_of(bin, min_bin);
+        out.sigma.push_back(reg ? 0.5 * (reg->sigma_x + reg->sigma_y) : -1.0);
+    }
+    if (!(out.sigma_overall > 0.0)) {
+        return std::nullopt;
+    }
+    // Carry the trend past the last bin that had five strong spots.
+    //
+    // Without this the curve holds its last value over the whole outer
+    // region -- on thaumatin everything past 2.0 Å -- and a σ that is
+    // *constant* over a slot normalises nothing: it is one scale factor on
+    // every offset, and the profile fit is invariant to that. The
+    // normalisation would quietly stop working exactly where the learners
+    // run out and the shells that need it most are. A line through the
+    // outer half of the measured bins carries the growth on; it is never
+    // allowed to fall below the last measurement, because σ grows with 2θ.
+    const auto nb = static_cast<int>(out.sigma.size());
+    const auto radius_of = [&](int i) {
+        return (static_cast<double>(i) + 0.5) / static_cast<double>(nb) *
+               out.r_max;
+    };
+    int first = -1;
+    int last = -1;
+    for (int i = 0; i < nb; ++i) {
+        if (out.sigma[static_cast<std::size_t>(i)] > 0.0) {
+            if (first < 0) {
+                first = i;
+            }
+            last = i;
+        }
+    }
+    if (first >= 0 && last > first && last + 1 < nb) {
+        const int from = first + (last - first) / 2;
+        double n = 0.0;
+        double sx = 0.0;
+        double sy = 0.0;
+        double sxx = 0.0;
+        double sxy = 0.0;
+        for (int i = from; i <= last; ++i) {
+            const double sg = out.sigma[static_cast<std::size_t>(i)];
+            if (!(sg > 0.0)) {
+                continue;
+            }
+            const double x = radius_of(i);
+            n += 1.0;
+            sx += x;
+            sy += sg;
+            sxx += x * x;
+            sxy += x * sg;
+        }
+        const double det = n * sxx - sx * sx;
+        if (n >= 3.0 && std::fabs(det) > 1e-9) {
+            const double slope = std::max((n * sxy - sx * sy) / det, 0.0);
+            const double icept = (sy - slope * sx) / n;
+            const double floor_sig = out.sigma[static_cast<std::size_t>(last)];
+            for (int i = last + 1; i < nb; ++i) {
+                out.sigma[static_cast<std::size_t>(i)] =
+                    std::max(icept + slope * radius_of(i), floor_sig);
+            }
+            out.n_measured = last + 1 - first;
+        }
+    }
+    return out;
+}
+
+double RadialSigmaMap::at(double col, double row) const {
+    if (empty() || !(r_max > 0.0)) {
+        return sigma_overall;
+    }
+    const auto nb = static_cast<int>(sigma.size());
+    const double r = std::hypot(col - beam_col, row - beam_row);
+    // Bin centres sit at (i + 0.5)·r_max/nb, so u is the position on the
+    // centre lattice; the ends hold the first / last populated bin.
+    const double u = r / r_max * nb - 0.5;
+    const int i0 = static_cast<int>(std::floor(u));
+    const auto nearest = [&](int from, int step) {
+        for (int i = from; i >= 0 && i < nb; i += step) {
+            if (sigma[static_cast<std::size_t>(i)] > 0.0) {
+                return sigma[static_cast<std::size_t>(i)];
+            }
+        }
+        return -1.0;
+    };
+    const double a = i0 < 0 ? -1.0 : nearest(std::min(i0, nb - 1), -1);
+    const double b = i0 + 1 >= nb ? -1.0 : nearest(std::max(i0 + 1, 0), 1);
+    if (a > 0.0 && b > 0.0) {
+        // Only interpolate between the two bins that actually bracket r;
+        // past the ends (or across a run of empty bins) hold the nearer one.
+        if (sigma[static_cast<std::size_t>(i0)] > 0.0 &&
+            sigma[static_cast<std::size_t>(i0 + 1)] > 0.0) {
+            const double f = u - i0;
+            return (1.0 - f) * a + f * b;
+        }
+        return (u - i0) < 0.5 ? a : b;
+    }
+    if (a > 0.0) {
+        return a;
+    }
+    if (b > 0.0) {
+        return b;
+    }
+    const double outward = nearest(0, 1);
+    return outward > 0.0 ? outward : sigma_overall;
 }
 
 std::optional<SpotExtent> SpotExtentEstimator::extent_of(

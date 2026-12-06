@@ -25,12 +25,13 @@ void plant_gaussian(
     int c0,
     int r0,
     double sig,
-    double amp
+    double amp,
+    int radius = 6
 ) {
     const int w = image.metadata.width;
     const double inv = 1.0 / (2.0 * sig * sig);
-    for (int dr = -6; dr <= 6; ++dr) {
-        for (int dc = -6; dc <= 6; ++dc) {
+    for (int dr = -radius; dr <= radius; ++dr) {
+        for (int dc = -radius; dc <= radius; ++dc) {
             const int c = c0 + dc;
             const int r = r0 + dr;
             if (c < 0 || r < 0 || c >= w || r >= image.metadata.height) {
@@ -154,6 +155,82 @@ int main() {
     // Sharp (first 10) and broad (next 10) land in different 2×2 tiles.
     CHECK(regions.size() >= 2u);
     CHECK(obs2[0].profile_region != obs2[10].profile_region);
+
+    // Width normalisation: one slot, two spot widths.
+    //
+    // A slot's learned shape is only valid at the width it was learned at,
+    // and beyond ~1.8 Å on thaumatin no slot has enough learners, so those
+    // spots are fitted with a shape measured elsewhere. Here one global
+    // slot is deliberately starved of sharp learners -- 12 broad spots to
+    // one sharp -- so the sharp spot is fitted with a profile ~2.4× too
+    // wide. ``I_prf / I_sum`` is then ``2σ_p²/(σ_q² + σ_p²)``, well above
+    // 1; with ``width_norm`` the shape is learned in units of each spot's
+    // own σ and rescaled back, so neither width is privileged.
+    DiffractionImage image3;
+    image3.metadata = image.metadata;
+    image3.pixels.assign(64u * 64u, 50);
+    plant_gaussian(image3, 12, 12, 1.0, 900.0, 8);   // sharp, one learner
+    plant_gaussian(image3, 52, 52, 2.4, 900.0, 8);   // broad, twelve
+
+    std::vector<PredictedReflection> preds3;
+    auto add3 = [&](int h, int col, int row) {
+        PredictedReflection p;
+        p.h = h;
+        p.k = 0;
+        p.l = 0;
+        p.x_mm = (col - 32) * 0.1;
+        p.y_mm = (row - 32) * 0.1;
+        preds3.push_back(p);
+    };
+    add3(1, 12, 12);
+    for (int i = 0; i < 12; ++i) {
+        add3(i + 101, 52, 52);
+    }
+
+    StandardProfileSettings ps3 = ps;
+    ps3.box.peak_half_px = 5;
+    ps3.n_bins_x = 1;
+    ps3.n_bins_y = 1;
+    ps3.min_learners = 3;  // min_fine = 3·S²/4 = 12 at oversample 4
+    // σ against beam-centre radius. The beam sits at (32, 32), the sharp
+    // spot 28 px out and the broad one 28 px the other way, so the curve has
+    // to bracket both: bins of 8 px out of 48, sharp in bin 3, broad in... the
+    // same ring. Put the beam in the corner instead, at (4, 4): the sharp
+    // spot is then 11 px out and the broad one 68 px.
+    mosflm::diffraction::RadialSigmaMap rsm;
+    rsm.beam_col = 4.0;
+    rsm.beam_row = 4.0;
+    rsm.r_max = 96.0;
+    rsm.sigma = {1.0, 1.0, 1.7, 2.4, 2.4, 2.4};  // 16 px bins
+    rsm.sigma_overall = 1.5;
+    ps3.radial_sigma = rsm;
+
+    const IntegrationRequest ireq3{image3, det, preds3, iset};
+    ps3.width_norm = false;
+    const auto off = StandardProfileFitter{}.fit(ireq3, ps3);
+    ps3.width_norm = true;
+    const auto on = StandardProfileFitter{}.fit(ireq3, ps3);
+    CHECK_EQ(off.size(), 13u);
+    CHECK_EQ(on.size(), 13u);
+    CHECK(off[0].profile_ok);
+    CHECK(on[0].profile_ok);
+    CHECK(off[0].summation_intensity > 0.0);
+    const double r_off = off[0].profile_intensity / off[0].summation_intensity;
+    const double r_on = on[0].profile_intensity / on[0].summation_intensity;
+    // The too-broad profile reads the sharp spot 70% high (the algebra says
+    // 2·2.4²/(1² + 2.4²) = 1.70; measured 1.698); normalised, within 10%.
+    CHECK(r_off > 1.5);
+    CHECK(std::fabs(r_on - 1.0) < 0.10);
+    CHECK(std::fabs(r_on - 1.0) < std::fabs(r_off - 1.0));
+    // Nor is the width the slot was mostly learned at made worse: the one
+    // sharp learner in twelve still sharpens the blended shape enough to
+    // read the broad spots ~11% low (0.888), against ~6% normalised. What
+    // is left is the box: ±5 px holds only 2.1σ of a 2.4 px spot, so the
+    // outer normalised cells are populated by the sharp learner alone.
+    const double b_off = off[12].profile_intensity / off[12].summation_intensity;
+    const double b_on = on[12].profile_intensity / on[12].summation_intensity;
+    CHECK(std::fabs(b_on - 1.0) < 0.10);
+    CHECK(std::fabs(b_on - 1.0) < std::fabs(b_off - 1.0));
 
     return mosflm_test::finish("standard_profile");
 }

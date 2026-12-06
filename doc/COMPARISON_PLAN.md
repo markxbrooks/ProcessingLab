@@ -1515,6 +1515,164 @@ The combination happens at merge time. `I` stays summation.
 > near-constant low-resolution `IPR > I` level is the same defect seen a
 > third way.
 
+> **10. The width-invariant profile, built. The gradient is *inside* the
+> tile, not across tiles.** Item 6 said to divide every learner's offsets
+> by its own local measured width. Which measured width is the whole
+> question, and the obvious answer is wrong in a way worth recording.
+>
+> PL's per-tile σ (`HalfBoxMap`) is measured on the *same* 5×5 grid the
+> profile slots use, and normalising by a quantity that is constant over a
+> slot cannot change what that slot's spots are fitted with: scaling every
+> offset in a tile by the same factor on the splat and again on the sample
+> looks the shape up at the same cell, and the per-reflection fit is
+> invariant to the profile's amplitude. It is algebraically a no-op for
+> every spot its own tile can fit; only fallback-fitted spots move.
+> Measured on 300 frames, exactly that — ΣIPR/ΣI 1.362 → 1.352 at 20–6 Å,
+> mean |1 − r| 0.133 → 0.135. The null result is informative twice over:
+> it also says cumulative pooling (item 2) left almost no spots on the
+> fallback path, which is what the tiling exists to backstop.
+>
+> So the gradient the ratio reads is inside a tile, and it has to be: the
+> innermost of 25 tiles spans radius 0 to 830 px, which on this detector is
+> every reflection from 20 Å to about 3 Å. The σ that normalises has to be
+> resolved along **radius**, far finer than any tiling with enough learners
+> per slot to be worth having.
+>
+> `SpotExtentEstimator` already averages strong spots on a Voronoi-masked
+> window and takes the second moment of the thresholded peak region; it
+> only ever binned them by rotation-axis distance (for the aperture) and on
+> the 5×5 grid. Binning them by distance from the **beam centre** as well,
+> in 32 bins, gives the curve for nothing — once per run, off the frames
+> the box size is already measured on. On thaumatin (`RADIAL SIGMA`, with
+> the run's reference σ of 0.70 px):
+>
+>     150px 0.37  250px 0.45  350px 0.47  450px 0.53  550px 0.55
+>     649px 0.60  749px 0.70  849px 0.71  949px 0.72  1049px 0.73
+>     1149px 0.78 1249px 0.78 1349px 0.87 1449px 0.79
+>
+> A factor of **2.35** across the detector, against the 5×5 map's 5..9 px
+> of box. Past 1449 px (2θ 28.5°, d ≈ 2.0 Å) no bin holds five *strong*
+> spots and the curve holds its last value, which is the honest thing to do
+> and is also where the learner supply runs out anyway.
+>
+> Dividing each spot's offsets by `σ(r)` and multiplying its splatted value
+> by `σ(r)²` — so that coverage differences between sharp and broad spots
+> cannot tilt the shared shape — flattens the trend the width argument
+> predicts, and only that trend:
+>
+> | shell | 5×5 baseline | tile σ | radial σ |
+> | --- | --- | --- | --- |
+> | 20–6 Å | 1.362 | 1.352 | **1.220** |
+> | 6–4 Å | 1.351 | 1.348 | **1.253** |
+> | 4–3 Å | 1.284 | 1.283 | 1.283 |
+> | 2.20–2.00 Å | 1.045 | 1.047 | 1.132 |
+> | 1.40–1.30 Å | 0.939 | 0.916 | 0.951 |
+> | **spread** | 0.428 | 0.436 | **0.343** |
+> | mean \|1 − r\| | 0.133 | 0.135 | **0.127** |
+>
+> The middle rising while the ends come in is the *same* signature the
+> `NMASKS 9×9` and `13×13` experiments of item 6 produced, which is the
+> reason to read the spread and not the mean: removing the width trend
+> exposes the separate, near-constant `IPR > I` level, which is still open.
+>
+> **The exponent earns nothing, which is the result that matters.**
+> `radial_sigma` is a *thresholded* second moment of an averaged spot, so
+> it tracks the true width only up to a monotone bias — near the beam it
+> reads 0.37 px, below a single pixel's own 0.29 — and for a power-law bias
+> `σ_est ∝ σ_true^p` the exponent that cancels it is `γ = 1/p`. So
+> `PROFILE WIDTHNORM ON <γ>` takes one, and it was scanned:
+>
+> | γ | 0 (off) | 0.4 | 0.6 | 0.8 | 1.0 |
+> | --- | --- | --- | --- | --- | --- |
+> | 20–6 Å | 1.362 | 1.310 | 1.282 | 1.252 | **1.220** |
+> | spread | 0.428 | 0.381 | 0.360 | 0.349 | **0.343** |
+> | mean \|1 − r\| | 0.133 | 0.133 | 0.132 | 0.130 | **0.127** |
+>
+> Monotone, with no interior optimum, on both numbers. There is no
+> estimator bias to correct: γ stays at its default 1.0 and the mechanism
+> needs no tuning parameter to work. The keyword keeps the argument so the
+> scan can be repeated on another detector, not because this one needs it.
+>
+> **Shells beyond 2.0 Å barely move** (1.045 → 1.054 at 2.0–1.8 Å, 0.939 →
+> 0.951 at 1.40–1.30 Å), and the reason is visible in the curve: past 1449
+> px every spot gets the same held-over σ, so within a slot the
+> normalisation is once again constant and once again a no-op. Extending
+> the curve outward — fitting `σ(r)` and using the fit instead of holding
+> the last bin — is the obvious next move for the outer shells, and is
+> *not* yet done. Note that ΣIPR/ΣI says little out there in any case:
+> those shells hold no reflections at `I > 10σ` at all, so the ratio is
+> measuring noise cancellation, not a width. Judge the outer shells by
+> paired Rfree and the R-meas deciles.
+
+> **11. How much of the tiling was width? Nearly half, and the rest is
+> real.** Item 6's argument for a width-invariant profile was parameter
+> economy: three numbers where the present scheme needs a grid per tile. If
+> that argument is right, the 5×5 tiling should become largely redundant
+> once width is out of the shape. Collapsing it to `NMASKS 1 1` — one slot,
+> every learner in it — tests the claim directly, on 300 frames:
+>
+> | | 5×5 | 5×5 + widthnorm | 1×1 + widthnorm | 1×1 alone |
+> | --- | --- | --- | --- | --- |
+> | 20–6 Å | 1.362 | **1.220** | 1.368 | 1.788 |
+> | 2.20–2.00 Å | 1.045 | 1.132 | 1.114 | 0.902 |
+> | 1.40–1.30 Å | 0.939 | 0.951 | 0.724 | 0.588 |
+> | **spread** | 0.428 | **0.343** | 0.644 | 1.199 |
+> | mean \|1 − r\| | 0.133 | **0.127** | 0.198 | 0.301 |
+>
+> Read the last two columns against each other: width normalisation
+> recovers **nearly half** of what the tiling was buying (spread 1.199 →
+> 0.644), which is the economy claim holding at about half strength. Read
+> them against the first two and the tiling stays: it carries shape
+> information beyond width — ellipticity, its direction, the sensor's own
+> asymmetry — and one slot is still well behind five-by-five either way.
+>
+> The *shape* of the single-slot failure is the useful part. It collapses
+> at the outer end (0.724 at 1.40–1.30 Å, against 0.951 with the tiling),
+> below 1 — a profile too *narrow* for those spots, because one global slot
+> is the learner-weighted average and the learners are mid-resolution.
+> Width normalisation is supposed to fix exactly that and does not, and the
+> curve says why: past 1449 px it holds flat, so every outer spot gets the
+> same σ, which is one constant scale factor that the fit is invariant to.
+> Hence the extrapolation of item 10 — a line through the outer half of the
+> measured bins — which is where this goes next.
+
+> **12. Extrapolating the curve halves the resolution trend, and what is
+> left is not a trend.** 14 of 32 bins are measured; a least-squares line
+> through the outer half of those carries σ from 0.79 px at 1449 px to 1.15
+> px at 3147 px, never allowed to fall. On 300 frames:
+>
+> | shell | 5×5 | + widthnorm | + extrapolation | 1×1 + wn | 1×1 + wn + ext |
+> | --- | --- | --- | --- | --- | --- |
+> | 20–6 Å | 1.362 | 1.220 | 1.220 | 1.368 | 1.360 |
+> | 4–3 Å | 1.284 | 1.283 | 1.283 | 1.308 | 1.300 |
+> | 2.20–2.00 Å | 1.045 | 1.132 | 1.119 | 1.114 | 1.108 |
+> | 1.65–1.50 Å | 0.977 | 0.972 | **1.066** | 0.847 | 1.001 |
+> | 1.40–1.30 Å | 0.939 | 0.951 | **1.083** | 0.724 | 0.965 |
+> | **spread** | 0.428 | 0.343 | **0.232** | 0.644 | 0.394 |
+> | mean \|1 − r\| | 0.133 | 0.127 | 0.138 | 0.198 | 0.136 |
+>
+> The trend is down by **46%** from the baseline, and below the 0.312 that
+> `NMASKS 13×13` reached in item 6 — with 25 slots instead of 169, so the
+> learners per slot are nearly seven times what that configuration had.
+> The single-slot column is the control: the extrapolation rescues the
+> collapse it was diagnosed from (0.724 → 0.965 at 1.40–1.30 Å, spread
+> 0.644 → 0.394), which is the prediction of item 11 confirmed on its own
+> terms.
+>
+> **Read the mean going the other way.** It rises, 0.127 → 0.138, and that
+> is not the change failing. Every shell now sits between 1.05 and 1.28:
+> the curve has stopped *tilting* and is simply displaced upward. That
+> displacement is the near-constant `IPR > I` level this section has had
+> open since item 6 — ruled out there for aperture correction, profile
+> normalisation, box truncation and overload fill-in, and flat in intensity
+> (weakest half 1.234, strongest 5% 1.258). With the width trend gone it is
+> the *only* thing left in the ratio, which is the first time it has been
+> cleanly separable. It is the next thing to chase, and `ipr_scale.py`'s
+> mean is now a direct read on it.
+>
+> Decided by paired Rfree and the R-meas deciles on the full sweep, not by
+> any of the above: the keyword stays **off by default** until that lands.
+
 ### 2.7 Stage 5: spot shape at high angle
 
 DIALS models the 0.45 mm silicon sensor; PL does not. At 1.5 Å the beam

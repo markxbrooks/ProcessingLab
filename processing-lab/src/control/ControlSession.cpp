@@ -709,6 +709,15 @@ void ControlSession::apply_keyword(
                 state_.profile_3d = false;
                 return;
             }
+            if (u0 == "WIDTHNORM") {
+                state_.profile_width_norm =
+                    args.size() < 2 || upper(args[1]) == "ON";
+                if (args.size() >= 3) {
+                    state_.profile_width_gamma =
+                        require_double(args[2], "WIDTHNORM");
+                }
+                return;
+            }
         }
     }
     if (key == "NMASKS" || key == "PROFILE") {
@@ -3001,6 +3010,11 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     profile.max_pkratio_for_profile = 2.0;
     profile.n_bins_x = state_.nmasks_x;
     profile.n_bins_y = state_.nmasks_y;
+    profile.width_norm = state_.profile_width_norm;
+    if (state_.profile_width_norm) {
+        profile.radial_sigma = state_.radial_sigma;
+        profile.width_gamma = state_.profile_width_gamma;
+    }
 
     refinement::PostRefinementSettings postref;
     postref.refine_against_detector = true;
@@ -3959,6 +3973,18 @@ ControlGoResult ControlSession::go(
             // 5×5 detector grid for regional σ (box size) and a 2D aperture
             // (3×3 was too coarse for corner vs centre variation on Eiger).
             est.set_grid(5, 5, image0.metadata.width, image0.metadata.height);
+            // Spot width grows with 2θ, and one of those 25 tiles spans a
+            // wide range of it, so also bin by distance from the beam
+            // centre: that curve is what PROFILE WIDTHNORM rescales along.
+            const double bcol = bx / std::max(gdet.pixel_size_x_mm, 1e-9);
+            const double brow = by / std::max(gdet.pixel_size_y_mm, 1e-9);
+            double rmax = 0.0;
+            for (const double c : {0.0, static_cast<double>(image0.metadata.width)}) {
+                for (const double r : {0.0, static_cast<double>(image0.metadata.height)}) {
+                    rmax = std::max(rmax, std::hypot(c - bcol, r - brow));
+                }
+            }
+            est.set_beam_radial(bcol, brow, 32, rmax);
         }
         for (std::size_t k = 0; k < probe.size(); ++k) {
             if (!probe[k].ok) {
@@ -4040,6 +4066,28 @@ ControlGoResult ControlSession::go(
                           << sigma_px << " px (DIVH=DIVV="
                           << std::setprecision(3) << state_.divh_deg
                           << ")\n";
+            }
+            if (const auto rs = est.sigma_radial()) {
+                state_.radial_sigma = rs;
+                if (state_.profile_width_norm) {
+                    std::cout << "  RADIAL SIGMA: spot sigma by distance from"
+                              << " the beam, reference " << std::setprecision(2)
+                              << rs->sigma_overall << " px, gamma "
+                              << state_.profile_width_gamma << ", "
+                              << rs->n_measured << " of " << rs->sigma.size()
+                              << " bins measured (rest extrapolated):\n   ";
+                    for (std::size_t i = 0; i < rs->sigma.size(); ++i) {
+                        if (rs->sigma[i] <= 0.0) {
+                            continue;
+                        }
+                        std::cout << " " << std::setprecision(0)
+                                  << (static_cast<double>(i) + 0.5) /
+                                         static_cast<double>(rs->sigma.size()) *
+                                         rs->r_max
+                                  << "px=" << std::setprecision(2) << rs->sigma[i];
+                    }
+                    std::cout << "\n";
+                }
             }
             if (const auto hb = est.half_box_map()) {
                 state_.half_box_map = hb;

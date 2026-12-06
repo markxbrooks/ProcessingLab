@@ -273,6 +273,9 @@ struct ControlState {
     int spot_peak_half_px{0};
     /// Per-detector-tile peak half-box from the measurement-box probe.
     std::optional<diffraction::HalfBoxMap> half_box_map;
+    /// Spot σ against distance from the beam centre, measured once with the
+    /// half-box map; the curve ``PROFILE WIDTHNORM`` rescales profiles along.
+    std::optional<diffraction::RadialSigmaMap> radial_sigma;
     /// Last INIT-lite gain used in measurement-box variance.
     double detector_gain{1.0};
     /// Fraction of the spot flux that box encloses, by distance from the
@@ -309,6 +312,13 @@ struct ControlState {
     /// If true, PROCESS extracts (x,y,φ) shoeboxes and fits a 3D Rossmann
     /// profile (CONTROL ``PROFILE 3D``). Default remains 2D + ROCKING.
     bool profile_3d{false};
+    /// ``PROFILE WIDTHNORM ON``: learn and fit standard profiles in units
+    /// of each spot's local measured σ, so one shape serves every detector
+    /// radius and a fallback slot is rescaled to the target spot's width
+    /// instead of imposing its own (COMPARISON_PLAN §2.6 item 6).
+    bool profile_width_norm{false};
+    /// ``PROFILE WIDTHNORM ON <γ>``: exponent on the width ratio.
+    double profile_width_gamma{1.0};
 
     bool findspots_pending{false};
     FindSpotsControlSettings findspots{};
