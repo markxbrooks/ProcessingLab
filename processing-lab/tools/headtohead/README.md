@@ -85,6 +85,22 @@ ccp4-python $T/classify_pl_misses.py --pl-mtz $S/pl/correct.mtz \
 ccp4-python $T/pl_miss_geometry.py $S/pl/correct.mtz $S/xds/XDS_ASCII.HKL
 ```
 
+`obs_ratio.py` counts observations per shell straight from each file, with
+no cross-program matching, and judges the Stage 3 ratio gate against the
+first reference given:
+
+```bash
+ccp4-python $T/obs_ratio.py $S/pl/correct.mtz $S/dials/scaled_unmerged.mtz \
+    $S/xds/XDS_ASCII.HKL --names pl dials xds
+```
+
+Read that ratio as a diagnostic, not a target. Stage 3 item 9 kept the
+configuration that fails it at 0.973 over the one that passes at 0.988,
+because the failing one is better on R-meas and Rfree alike -- the ratio is
+a proxy for quality that the paired four-set Rfree now measures directly.
+It is worth watching for observations going missing for a reason nobody has
+found yet, which is what caught the `exclude_cusp` bug.
+
 `classify_pl_misses.py` asks which omit reason PL recorded, so it needs an
 instrumented PROCESS pass (`process_omits.csv`). `pl_miss_geometry.py` asks
 where the misses sit in diffraction geometry -- zeta, `|axis.qhat|`,

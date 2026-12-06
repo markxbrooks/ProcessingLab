@@ -1096,12 +1096,17 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
             }
         }
         r.npix_peak = n_peak;
-        // Keep measuring when some peak pixels are masked (module gap /
-        // DEFPIX / bad pixel) as long as ≥1 valid peak count remains.
-        // Rejecting on any ``n_masked > 0`` (MOSFLM-strict) was the largest
-        // Stage 3 omit class (~1M slices). Widening prediction reach alone
-        // did not recover observations; relaxing this did (PL/XDS 0.937→0.967).
-        if (n_peak == 0 || r.n_masked > 0) {  // EXPERIMENT: revert Lever A
+        // MOSFLM-strict: a masked peak pixel (module gap / DEFPIX / bad
+        // pixel) rejects the whole spot. Relaxing this to ``n_peak == 0``
+        // was Stage 3 lever A, taken when it was the largest omit class and
+        // the observation deficit looked like a measurement problem. It was
+        // not: the deficit was an inverted cusp cull (lever C), and once
+        // that supplied real observations the relaxed guard lost on every
+        // quality measure — merged R-meas 0.154 against 0.149, lowest shell
+        // 0.052 against 0.050, outer 0.865 against 0.854, and Rfree worse by
+        // 0.0008 (2.3σ) at 1.50 Å, paired on four free sets. It bought only
+        // observation count. See COMPARISON_PLAN Stage 3 item 9.
+        if (n_peak == 0 || r.n_masked > 0) {
             r.ok = false;
             out.push_back(r);
             continue;

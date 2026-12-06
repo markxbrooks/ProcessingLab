@@ -751,7 +751,9 @@ PL records 6% fewer observations than DIALS or XDS in every shell.
 **Gate:** PL / DIALS observation ratio at least 0.98 in every shell to
 1.5 Å, with no shell's R-meas worse than before. **Met** by `pl_cusp`
 (item 6): worst shell 0.988, overall 1.0139, R-meas equal or better in
-every shell to 1.31 Å.
+every shell to 1.31 Å. The shipped configuration is `pl_noa`, which fails
+it at 0.973 and is better on R-meas and Rfree alike — see item 9 for why
+the proxy is not the acceptance test.
 
 #### Stage 3 results (2026-12-05)
 
@@ -902,14 +904,58 @@ padding. Stage 4 leads next for the Rfree/CC½ gap at 1.30 Å.
 > `pl_mosaic_b`, not from Lever C; Lever C's contribution is the
 > observation count and the gate.
 >
-> **Open.** Lever A (item 5) was kept although it made the lowest shell
-> worse (0.048 → 0.053), and the merged R-meas is still 0.154/0.052 against
-> `pl_lpfloor`'s 0.150/0.050 — that regression is Lever A's, not Lever C's,
-> which is neutral-to-better on its own baseline. Now that Lever C supplies
-> +3.1% of its own, Lever A should be re-tested rather than assumed: it is a
-> relaxed quality guard (masked pixels under the peak) earning its keep only
-> through a count the gate no longer needs. Reverting it would cost roughly
-> the gate's whole margin, so it is a real trade to measure, not a cleanup.
+> **9. Lever A reverted (`pl_noa`). It was buying count and nothing else.**
+> Lever A was kept at item 5 although it made the lowest shell worse
+> (0.048 → 0.053), on the reasoning that the observation deficit was a
+> measurement problem. Lever C showed it was not — the deficit was an
+> inverted cull — so Lever A was re-tested with the strict
+> `n_peak == 0 || n_masked > 0` guard restored on top of Lever C. One lever
+> off `pl_cusp`.
+>
+> It wins on every quality measure and loses only the count:
+>
+> | | `pl_noa` | `pl_cusp` | `pl_lpfloor` |
+> | --- | --- | --- | --- |
+> | R-meas 1.50 Å | **0.149** | 0.154 | 0.150 |
+> | lowest shell | **0.050** | 0.052 | 0.050 |
+> | outer shell | **0.854** | 0.865 | 0.862 |
+> | R-meas 1.30 Å | **0.173** | 0.178 | 0.174 |
+> | ΔRfree vs `pl_cusp` | **−0.0008 (2.3σ)** | — | — |
+> | worst shell PL/DIALS | 0.973 | **0.988** | — |
+>
+> These are PL's best merge statistics on this dataset, better than
+> `pl_lpfloor`, which had neither lever — so **the two levers are better
+> separated than combined**. Rfree is better too, by 0.0008 (2.3σ) at 1.50 Å
+> and 0.0006 (1.6σ) at 1.30 Å, negative in three of four sets at both
+> cutoffs. Lever A bought 53k observations and paid for them in both R-meas
+> and Rfree.
+>
+> **This fails the Stage 3 gate** — three shells under 0.98, worst 0.973,
+> overall 0.9803 — and is kept anyway. The gate asks for observation count
+> as a *proxy* for the quality it could not measure directly; Stage 0 built
+> the paired four-set machinery that now measures that quality directly, and
+> it disagrees with the proxy. `pl_cusp` is the record that the gate is
+> reachable (0.988, item 6); `pl_noa` is the configuration to ship. Treat
+> the 0.98 figure from here on as a diagnostic for "are observations going
+> missing for a reason we have not found", which is what it was good for —
+> it caught nothing once `|axis·q̂|` was fixed — and not as an acceptance
+> test to be maximised.
+>
+> Where PL stands on `pl_noa`, paired on four sets: ahead of **Mosflm** at
+> both cutoffs (−0.0008 / 2.0σ and −0.0020 / 4.5σ), ahead of **DIALS** at
+> 1.50 Å (−0.0026 / 5.5σ), ahead of **XDS** at both (−0.0124 / −0.0074).
+> **DIALS at 1.30 Å remains the one program ahead, by 0.0044 (7.1σ)** —
+> unchanged as Stage 4's target. PL's R-meas is still behind all three
+> (0.149 against DIALS 0.128, XDS 0.131, Mosflm 0.139) while its Rfree beats
+> two of them, which is the standing reason to drop the R-meas headline from
+> `CURRENT_STATUS.md`.
+>
+> **Provenance note.** Lever A's revert reached the tree inside commit
+> `cd32412` "[pipeline] mosaicity improvements", which swept up the
+> experimental edit — comment and all — from a concurrent stream's working
+> copy before this measurement existed. The state is right; the commit that
+> carried it says nothing about it. The comment in `MeasurementBox.cpp` now
+> records the finding.
 
 ### 2.5b Scan-varying mosaicity (Mosflm / DIALS ideas)
 
