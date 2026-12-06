@@ -156,9 +156,10 @@ struct ControlState {
     /// ``SCALE ON DECAY``). Off by default.
     bool scale_decay{false};
     /// Flag leave-one-out symmetry-mate outliers in CORRECT (CONTROL
-    /// ``OUTLIER ON|OFF [z]``). On by default: sets FLAG bit 4 (Aimless
-    /// ``Negative < 5σ``); intensities unchanged. Quality tables skip any
-    /// non-zero FLAG; Aimless rejects bit 4.
+    /// ``OUTLIER ON|OFF [z]``). On by default, but CORRECT only applies it
+    /// when :member:`scale_batches` is also on — unscaled |z| falsely culls
+    /// low-resolution observations. Sets FLAG bit 4 (Aimless rejects it);
+    /// intensities unchanged. Quality tables skip any non-zero FLAG.
     bool reject_outliers{true};
     /// ``|I − Ī_loo| / σ`` cut for :member:`reject_outliers` (default 3).
     double outlier_z_cut{3.0};

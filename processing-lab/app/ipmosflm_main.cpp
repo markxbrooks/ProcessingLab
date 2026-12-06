@@ -689,6 +689,13 @@ int run_command(int argc, char** argv) {
             control << "AUTOINDEX DPS THRESHOLD 15\n"
                     << "GO\n";
         }
+        // SCALE before OUTLIER in CORRECT. Unscaled leave-one-out |z| falsely
+        // culls low-resolution observations (3.4% FLAG=4 on the 2026-12-06
+        // xds-import thaumatin pair, 22% of the 6–3 Å shell; 0.30% after
+        // SCALE). Aimless native-sum / ONLYMERGE does not re-scale, so this
+        // is not a double-scale path for the head-to-head merge.
+        control << "SCALE ON\n"
+                << "OUTLIER ON\n";
         control << "PROCESS " << f0 << " TO " << f1;
         if (m.oscillation_deg.set() && m.oscillation_deg.source != mosflm::io::MetadataSource::ImageHeader) {
             control << " ANGLE " << m.oscillation_deg.value;

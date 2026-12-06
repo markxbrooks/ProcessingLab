@@ -3438,7 +3438,19 @@ ControlGoResult ControlSession::go(
         // against a scaled group mean. FLAG bit 4 (Aimless rejects it; see
         // kIbadSymmetryOutlier); I/σ unchanged. Quality tables skip any
         // non-zero FLAG.
-        if (state_.reject_outliers) {
+        //
+        // Never run this on unscaled intensities. Leave-one-out |z| against
+        // a dose-/absorption-drifted group mean flags real low-resolution
+        // observations as misfits: on the 2026-12-06 xds-import thaumatin
+        // pair, unscaled OUTLIER rejected 3.42% (49.7k) vs 0.30% after
+        // SCALE, including 22.5% of the 6–3 Å shell — the whole Priority-0
+        // low-res obs/Rmeas hole. Aimless then drops FLAG bit 4. Require
+        // SCALE first; CONTROL OUTLIER ON alone is not enough.
+        if (state_.reject_outliers && !state_.scale_batches) {
+            std::cout << "\n OUTLIER REJECTION: skipped (SCALE is OFF; "
+                         "|z| on unscaled mates falsely culls low-res "
+                         "observations — set SCALE ON before OUTLIER)\n";
+        } else if (state_.reject_outliers) {
             diffraction::OutlierRejectionSettings ocfg;
             ocfg.z_cut = state_.outlier_z_cut;
             const auto before_q = corrected_crystal.spacegroup != nullptr
