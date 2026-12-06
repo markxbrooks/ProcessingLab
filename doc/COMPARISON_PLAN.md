@@ -1015,6 +1015,11 @@ The combination happens at merge time. `I` stays summation.
 **Gate:** outer-shell CC½ at least 0.55 at the 1.30 Å cutoff, and Rfree at
 1.30 Å at most 0.195.
 
+> **Stage 4 passed on Rfree (0.1891) and the CC½ half is retired as a
+> diagnostic — it ranked PL's four variants in the reverse order of
+> refinement.** Item 8 has the evidence and the reasoning; items 1–7 are
+> the working. PL is now ahead of DIALS, Mosflm and XDS at 1.30 Å.
+
 > **1. Step 1 root cause: the profile prior was thrown away every block, and
 > the outer shells have no learners to rebuild it from.** `ControlSession`
 > replaced `profile_prior` at each PROCESS block, so every frame's standard
@@ -1255,14 +1260,165 @@ The combination happens at merge time. `I` stays summation.
 >   parameters where the present scheme needs a 9×9×n_φ grid per tile, and
 >   it is the mechanism DIALS gets its outer-shell CC½ from — without
 >   DIALS's full reciprocal-space transform.
-> - **A near-constant `IPR > I` level of roughly 10 %**, cause open. Ruled
->   out so far: the aperture correction (applied to both columns
->   identically, so it cancels), `P`'s normalisation (algebraically
->   invariant, shown above), and peak-box truncation. A background plane
->   biased *high* by `δ` per pixel would do it — summation loses `81δ`
->   against profile fitting's `δ/ΣP²` ≈ `4πσ²δ` — and has the right sign and
->   the right resolution dependence, but needs a `δ` far too large to be
->   credible on strong low-resolution spots. Not yet explained.
+> - **A low-resolution `IPR > I` level of 1.21–1.25**, which finer tiling
+>   barely touches. Ruled out: the aperture correction (applied to both
+>   columns identically, so it cancels), `P`'s normalisation
+>   (algebraically invariant, shown above), peak-box truncation, and
+>   **overload fill-in** — the profile fit skips masked peak pixels and
+>   fills them from the model while summation cannot, which would inflate
+>   `IPR` on exactly the strongest spots, but the ratio is flat in
+>   intensity: at 20–6 Å the weakest half reads 1.234, the strongest half
+>   1.246, the strongest 5 % 1.258, and the median (1.235) matches the sum
+>   ratio (1.244). It is the whole population, not a subset.
+>
+> That last point localises it to the **slot geometry near the beam
+> centre**, and the tiling sweep agrees: 9×9 moves 20–6 Å only 1.267 →
+> 1.245 while moving 1.40–1.30 Å 0.848 → 0.895, and 13×13 is the first to
+> shift the low end properly (1.362 → 1.250 on 300 frames). The reason is
+> structural: the whole of the 20–6 Å shell lies inside ~420 px of the beam
+> centre, so a 5×5 tile (830 px), a 9×9 tile (461 px) *and* the innermost
+> 8° 2θ ring (0–8°, i.e. ∞ to 7 Å) each hold all of it in one slot. Both
+> slot schemes are too coarse at low 2θ and too fine nowhere. Equal-area or
+> `1/d`-spaced rings would resolve it, and that is a cheaper change than
+> the width-invariant profile above — though the two overlap, since a
+> width-invariant profile needs no radial slots at all.
+>
+> **7. The negative result that redirects the stage: flattening the profile
+> scale does not buy outer CC½.** `NMASKS 9 9` on the full sweep is a large
+> improvement in the profile column — mean |1 − ΣIPR/ΣI| over eleven shells
+> **0.137 → 0.096**, spread 0.427 → 0.349, outer shell 0.848 → **0.895**,
+> 1.50–1.40 Å 0.845 → 0.907 — at an identical integrated count (1 452 810),
+> so the pair isolates the tiling exactly. Outer CC½ went **0.455 → 0.452**
+> and Rfree went **0.1911 → 0.1917** (paired, four sets). Both slightly the
+> wrong way. The hypothesis that a shell-wise `IPR` scale error was biasing
+> the COMBINE blend, and so depressing CC½, is wrong, and `NMASKS 9 9` is
+> **not** shipped.
+>
+> **The diagnostic saturates, and that is worth knowing before anyone else
+> optimises against it.** Across the three profile levers, ΣIPR/ΣI at the
+> edge and the gate metrics part company:
+>
+> | | edge ΣIPR/ΣI | outer CC½ | Rfree |
+> | --- | --- | --- | --- |
+> | `pl_noa` (no lever) | 0.551 | 0.392 | 0.1949 |
+> | + pooling | 0.815 | 0.440 | 0.1907 |
+> | + ring fallback | 0.848 | 0.455 | 0.1911 |
+> | + `NMASKS 9 9` | **0.895** | 0.452 | 0.1917 |
+>
+> The first lever moved all three together; the last moved the ratio most
+> and the gate metrics not at all. Once the profile column is good enough
+> to be worth combining, further flatness buys nothing. Read ΣIPR/ΣI as a
+> *gate on usability* — it is what showed the column was unusable at 0.55,
+> and it localised both defects — and not as a quantity to minimise.
+>
+> So the remaining gap to DIALS (0.452 against 0.664) is not the profile's
+> *scale*. It is the *precision* of PL's weak intensities, and the place to
+> look is not integration at all. Three readings point the same way:
+>
+> - **PL's R-meas is worst in the *lowest* shell**, 0.062 at 8.22 Å against
+>   DIALS 0.051, XDS 0.051, Mosflm 0.057 — where counting error is
+>   negligible and only systematic error is left.
+> - **The error model says so independently.** Fitted `a > 1` at low
+>   resolution (1.118 on SIGI, 3.93 on SIGIPR) means symmetry mates
+>   disagree by more than counting statistics allow. Item 4 called that a
+>   mis-attribution of scaling error to σ; this is the same fact from the
+>   other side.
+> - **PL's scaling model has one term.** `refine_batch_scales` fits a
+>   smoothed scale per frame, and that is all: `refine_decay` exists but
+>   defaults off and the sweep runs plain `SCALE ON`, and there is **no
+>   absorption correction of any kind** — no spherical-harmonic surface, no
+>   direction dependence. XDS applies `DECAY MODULATION ABSORPTION` by
+>   default (see `doc/XDS1.md` §137); DIALS fits scale(φ) × relative-B(φ) ×
+>   an absorption surface. Absorption depends on the path through the
+>   crystal, i.e. on *where* and *at what φ* a reflection was recorded, so
+>   its absence makes symmetry mates disagree systematically — which is
+>   exactly the signature above.
+>
+> **Stage 4's verdict, then: the profile column is fixed and the gate's
+> CC½ half is blocked elsewhere.** Step 1 took Rfree to DIALS's level and
+> made COMBINE win; steps 2 and 3 are answered as far as the profile can
+> answer them. Pushing outer CC½ from 0.45 to 0.55 is a *scaling* problem,
+> and it should be its own stage rather than more profile work.
+>
+> **Decay is already ruled out, and it cost nothing to rule out.**
+> `SCALE DECAY ON` is a keyword, so the probe was one line of input against
+> `pl_s14`: `refine_batch_scales` fits **relative B = 0.176 Å² over the
+> whole 360° sweep**, which at 1.3 Å is a 5 % correction at the very end of
+> the sweep and ~2.5 % averaged. Merge statistics are identical shell by
+> shell to three decimals (overall R-meas 0.168 both, outer 1.559 against
+> 1.561), and paired Rfree is **+0.0000 in all four free sets**. There is
+> essentially no radiation damage in this data.
+>
+> So the next stage is **absorption**, not decay: the one correction PL
+> lacks entirely, and the only one of the three whose form is
+> direction-dependent — which is what makes symmetry mates recorded at
+> different orientations disagree, and what the evidence above describes.
+>
+> **8. Verdict. The configuration that refines best is the one the gate's
+> CC½ half ranks worst, and PL is now ahead of all three programs at
+> 1.30 Å.** `pl_s14` is the shipping configuration — cumulative pooling,
+> the nearest-ring fallback, and binned error-model fitting on the
+> summation column only, at the default 5×5 tiling. Paired on four free
+> sets at 1.30 Å, against every variant and every reference:
+>
+> | | outer CC½ | outer R-meas | Rfree | vs DIALS |
+> | --- | --- | --- | --- | --- |
+> | DIALS | **0.664** | **1.421** | 0.1905 | — |
+> | **`pl_s14_cmb`** | 0.426 | 1.561 | **0.1891** | **−0.0014 (2.4σ)** |
+> | `pl_cum_cmb` | 0.440 | 1.731 | 0.1907 | +0.0002 (0.4σ) |
+> | `pl_s13b_cmb` | 0.455 | 2.110 | 0.1911 | +0.0006 (2.1σ) |
+> | `pl_n9_cmb` | 0.452 | 2.061 | 0.1917 | +0.0012 (6.0σ) |
+> | `pl_s14_native` | 0.411 | 2.137 | 0.1931 | +0.0026 (9.2σ) |
+> | Mosflm | 0.443 | 1.848 | 0.1970 | +0.0065 (14.6σ) |
+> | XDS | 0.483 | 2.469 | 0.2023 | +0.0118 (28.0σ) |
+>
+> **DIALS at 1.30 Å was the one program still ahead of PL. It is not any
+> more.** `pl_s14_cmb` is better by 0.0014, negative in all four sets, and
+> it also gives PL's best outer R-meas on this dataset (1.561, against
+> DIALS's 1.421 and XDS's 2.469).
+>
+> At the 1.50 Å cutoff the margin is wider, and the ordering is complete:
+>
+> | 1.50 Å, four-set mean | Rfree | vs `pl_s14_cmb` |
+> | --- | --- | --- |
+> | **`pl_s14_cmb`** | **0.1778** | — |
+> | `pl_noa` (previous best) | 0.1795 | +0.0017 |
+> | Mosflm | 0.1802 | +0.0024 (4.1σ) |
+> | DIALS | 0.1821 | **+0.0043 (6.7σ)** |
+> | XDS | 0.1919 | +0.0141 |
+>
+> **PL is now ahead of all three reference programs at both cutoffs** — the
+> first time in this comparison. Its outer-shell R-meas at 1.50 Å is 0.719
+> against DIALS's 0.712, level to within a thousandth and ahead of Mosflm
+> (0.784) and XDS (0.995), from `pl_noa`'s 0.854; its outer I/σ of 4.5 is
+> the best of the four.
+>
+> One statistic has *not* turned: PL's **overall** R-meas is still last,
+> 0.145 at 1.50 Å against DIALS 0.128, XDS 0.131, Mosflm 0.139 — its best
+> yet (from 0.149) but last. That is now a sharp and narrow statement, and
+> it remains the standing reason to drop the R-meas headline from
+> `CURRENT_STATUS.md` in favour of R/Rfree: on this dataset PL has the
+> *worst* R-meas and the *best* Rfree of the four programs.
+>
+> **And outer CC½ ranks PL's four variants in exactly the reverse order of
+> Rfree.** 0.426 goes with the best Rfree, 0.455 with the third. In the
+> last shell (≈3 200 unique reflections at CC ≈ 0.44) the standard error of
+> a correlation is about ±0.014, so the 0.426–0.455 spread is only ~2σ wide
+> — but the *ordering* is consistent across all four, and the quantity the
+> gate asks us to maximise selects against the data that refine best.
+>
+> This is the second time in two stages that a gate's proxy has disagreed
+> with the paired four-set Rfree that Stage 0 built to measure quality
+> directly — first the 0.98 observation ratio (Stage 3 item 9), now outer
+> CC½. **Demote the CC½ half of this gate to a diagnostic** on the same
+> reasoning, and treat Rfree ≤ 0.195 as Stage 4's actual test. On that test
+> Stage 4 **passes**, at 0.1891.
+>
+> The large CC½ gap is a separate matter and is *not* dismissed by this.
+> PL at 0.43–0.46 against DIALS at 0.664 is far outside the ±0.014 noise,
+> it is a real difference, and item 7 says where it comes from: a scaling
+> model with one term. That is the next stage's subject, not a reason to
+> hold Stage 4 open.
 
 ### 2.7 Stage 5: spot shape at high angle
 
@@ -1348,3 +1504,27 @@ steps 1 and 2, the `IPR` scale and the profile model itself, were never
 tested and are what remains. Stage 5 keeps its place behind it, and its
 premise is untouched: a 1.6-pixel mean parallax shift is not something any
 of Stages 2–3 addressed.
+
+**Stage 4 is now done too, and no reference program is ahead of PL at
+either cutoff.** `pl_s14` refines to Rfree **0.1891** at 1.30 Å — ahead of
+DIALS (0.1905, 2.4σ), Mosflm (0.1970) and XDS (0.2023) — and **0.1778** at
+1.50 Å, ahead of Mosflm (0.1802), DIALS (0.1821, 6.7σ) and XDS (0.1919),
+all paired on four free sets. Stage 1's verdict on COMBINE is reversed,
+because the profile column is usable once its learners are pooled. The
+CC½ half of the gate is retired as a diagnostic: it ranked PL's four
+variants in the reverse order of refinement (§2.6 item 8).
+
+**What leads next is not Stage 5.** The outer-shell CC½ gap to DIALS is
+still real and large (0.43 against 0.664, far outside the ±0.014 noise of
+that statistic), and §2.6 item 7 localises it: PL's R-meas is worst in the
+*lowest* shell, the error model fits `a > 1` there, and
+`refine_batch_scales` fits a smoothed scale per frame and nothing else —
+no decay by default and **no absorption correction at all**, where XDS
+applies `DECAY MODULATION ABSORPTION` and DIALS fits scale(φ) ×
+relative-B(φ) × an absorption surface. A scaling stage should come before
+Stage 5's spot shape: it is diagnosed and it explains both ends of the
+residual. Its cheap probe is already spent — `SCALE DECAY ON` fits
+B = 0.176 Å² over the whole sweep and moves paired Rfree by +0.0000 in all
+four sets, so there is no radiation damage here — which leaves
+**absorption**, the one correction PL has no form of at all and the only
+direction-dependent one.

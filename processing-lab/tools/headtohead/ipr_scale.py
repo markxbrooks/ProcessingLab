@@ -20,6 +20,13 @@ and PL's own SIGMA_XY table (1.15 px near the beam, 2.07 px at the corner)
 reproduces both ends from one detector-average profile of ~1.4 px
 (COMPARISON_PLAN Stage 4).
 
+Judge *usability* with this, not quality: it is what showed PL's profile
+column was unusable at 0.55 and localised both of its defects, but it
+saturates. On the full thaumatin sweep, going from 0.848 to 0.895 at the
+edge (finer NMASKS tiling) moved outer CC1/2 0.455 to 0.452 and Rfree
+0.1911 to 0.1917 -- both slightly the wrong way. Decide changes by paired
+Rfree and CC1/2 once the column is good enough to combine. See the README.
+
 Needs a CCP4 python (gemmi + numpy): /Applications/ccp4-9/bin/ccp4-python.
 """
 import sys

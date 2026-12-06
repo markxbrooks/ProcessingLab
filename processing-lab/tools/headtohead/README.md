@@ -78,6 +78,20 @@ and cancels in a per-set difference. Unpaired, PL - DIALS at 1.50 A reads
 unpaired single-set comparisons only -- paired four-set differences resolve
 about 0.002.
 
+`paired_rfree.py` does exactly that, and it is the tool to judge a change
+by. The first name is the baseline; a positive difference means the
+baseline is worse:
+
+```bash
+python3 $T/paired_rfree.py $S r130 dials pl_s14_cmb pl_cum_cmb xds mosflm
+```
+
+Use `collect_rfree_noise.py` to measure the *noise floor* and
+`paired_rfree.py` to *compare merges* -- the former's standard error is
+unpaired, which is right for the first job and far too blunt for the
+second. Stage 4's decisions turned on differences of 0.0008, which only
+the paired form resolves.
+
 ```bash
 # which reference observations PL lacks, and why
 ccp4-python $T/classify_pl_misses.py --pl-mtz $S/pl/correct.mtz \
@@ -119,6 +133,23 @@ Finer `NMASKS` tiling reduces the *trend* and not the *level*: on 300
 frames the spread over eleven shells falls 0.428 (5x5) to 0.359 (9x9) to
 0.312 (13x13) while mean |1 - r| barely moves (0.133, 0.128, 0.127),
 because the whole curve shifts up. Read both numbers, not just the mean.
+
+**This ratio saturates as a quality measure -- do not optimise against
+it.** Across the three Stage 4 profile levers on the full 2400-frame
+sweep, the edge ratio and the gate metrics part company:
+
+| lever | edge IPR/I | outer CC1/2 | Rfree |
+| --- | --- | --- | --- |
+| none | 0.551 | 0.392 | 0.1949 |
+| + cumulative pooling | 0.815 | 0.440 | 0.1907 |
+| + nearest-ring fallback | 0.848 | 0.455 | 0.1911 |
+| + `NMASKS 9 9` | 0.895 | 0.452 | 0.1917 |
+
+The first lever moved all three together; the last moved the ratio most
+and the gate metrics slightly the wrong way, so 9x9 was not shipped. Use
+this tool to decide whether the profile column is *usable* -- it is what
+showed it was not at 0.55, and it localised both of its defects -- then
+judge changes by paired Rfree and CC1/2, not by flatness.
 It is worth watching for observations going missing for a reason nobody has
 found yet, which is what caught the `exclude_cusp` bug.
 
