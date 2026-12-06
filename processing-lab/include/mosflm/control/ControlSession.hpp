@@ -312,11 +312,15 @@ struct ControlState {
     /// If true, PROCESS extracts (x,y,φ) shoeboxes and fits a 3D Rossmann
     /// profile (CONTROL ``PROFILE 3D``). Default remains 2D + ROCKING.
     bool profile_3d{false};
-    /// ``PROFILE WIDTHNORM ON``: learn and fit standard profiles in units
-    /// of each spot's local measured σ, so one shape serves every detector
-    /// radius and a fallback slot is rescaled to the target spot's width
-    /// instead of imposing its own (COMPARISON_PLAN §2.6 item 6).
-    bool profile_width_norm{false};
+    /// Learn and fit standard profiles in units of each spot's local
+    /// measured σ, so one shape serves every detector radius and a slot is
+    /// rescaled to the target spot's width instead of imposing its own
+    /// (COMPARISON_PLAN §2.6 items 10-14). On by default: on thaumatin it
+    /// takes paired Rfree from 0.1891 to 0.1880 at 1.30 Å and 0.1778 to
+    /// 0.1764 at 1.50 Å, better in all four free sets at both cutoffs, with
+    /// a summation-only merge unchanged to four decimals as the control.
+    /// ``PROFILE WIDTHNORM OFF`` restores the per-tile-only behaviour.
+    bool profile_width_norm{true};
     /// ``PROFILE WIDTHNORM ON <γ>``: exponent on the width ratio.
     double profile_width_gamma{1.0};
 

@@ -1713,6 +1713,70 @@ The combination happens at merge time. `I` stays summation.
 > suspects are differences between the *learner* population — summation
 > I/σ ≥ 3, no overloaded pixel, positive box volume — and everything that
 > gets fitted.
+>
+> **14. Verdict on the full sweep: it wins at both cutoffs, in every free
+> set, and the control is exact.** `pl_wn` is `pl_s14` with one line added
+> to the input, `PROFILE WIDTHNORM ON`. Geometry is untouched and the proof
+> is that it is: `preds=11290945 integrated=1452810` and every `CORRECT`
+> shell statistic are identical to the baseline, because those are computed
+> on the summation column.
+>
+> Paired on four free sets, merged `scale-cmb` with `RESOLUTION HIGH` only
+> -- matching how every reference in this section was merged, which is not
+> a detail: merging with `LOW 20` instead moved outer CC½ by +0.018 and
+> would have been read as an improvement:
+>
+> | | orig | s101 | s202 | s303 | mean | se | σ |
+> | --- | --- | --- | --- | --- | --- | --- | --- |
+> | 1.30 Å `pl_s14_cmb` | 0.1909 | 0.1866 | 0.1902 | 0.1887 | 0.1891 | | |
+> | 1.30 Å `pl_wn_cmb` | 0.1900 | 0.1862 | 0.1898 | 0.1859 | **0.1880** | 0.0006 | 2.0 |
+> | 1.50 Å `pl_s14_cmb` | 0.1815 | 0.1743 | 0.1783 | 0.1771 | 0.1778 | | |
+> | 1.50 Å `pl_wn_cmb` | 0.1811 | 0.1733 | 0.1776 | 0.1738 | **0.1764** | 0.0007 | 2.0 |
+>
+> Better in all four sets at both cutoffs. **The control is what makes it
+> believable**: the `native-sum` merge, which uses only the summation
+> column, refines to 0.1942 / 0.1908 / 0.1955 / 0.1920 either way -- a
+> difference of exactly 0.0000 in every set. The change acts through the
+> profile column and nothing else, which is what it was built to do.
+>
+> Standing against the references, same pairing:
+>
+> | | 1.30 Å | σ | 1.50 Å | σ |
+> | --- | --- | --- | --- | --- |
+> | **`pl_wn_cmb`** | **0.1880** | | **0.1764** | |
+> | `pl_s14_cmb` | 0.1891 | 2.0 | 0.1778 | 2.0 |
+> | DIALS | 0.1905 | 3.7 | 0.1821 | 9.2 |
+> | Mosflm | 0.1970 | 23.3 | 0.1802 | 53.7 |
+> | XDS | 0.2023 | 16.8 | 0.1919 | 26.7 |
+>
+> The margin over DIALS widens from 2.4σ to 3.7σ at 1.30 Å and to 9.2σ at
+> 1.50 Å. `PROFILE WIDTHNORM` is therefore **on by default**;
+> `PROFILE WIDTHNORM OFF` restores the per-tile-only behaviour.
+>
+> **For the third time in three stages a gate proxy disagrees with paired
+> refinement.** Outer CC½ goes 0.426 → **0.419** and outer R-meas 1.561 →
+> 1.571, both slightly the wrong way, while Rfree improves in all eight
+> paired comparisons. The merged statistics that *do* move with Rfree are
+> `I/sd`, up in every shell from 2.74 Å outward (outer 1.1 → 1.2, overall
+> 12.3 → 12.5), and the profile column's own R-meas, 11% better than the
+> baseline's on the strongest decile -- checked in both binning orders,
+> since the deciles are cut on the first file's group means and the
+> one-way reading is not safe. The profile column pays at the weak end, 6%
+> worse on the weakest decile, and still trails DIALS on the strong end:
+> that gap closes from 2.470 to 2.226 and no further. Both are the level of
+> item 13, not the width.
+>
+> `ΣIPR/ΣI` on the full sweep, for the record, is the flattest the project
+> has measured -- mean |1 − r| 0.137 → **0.074**, spread 0.427 → **0.255**,
+> with 1.50–1.40 Å going 0.845 → 0.947 and 1.40–1.30 Å 0.848 → 0.967.
+>
+> A caveat worth keeping: this run's probe frames put the innermost radial
+> bin at 0.21 px against 0.37 px on the 300-frame runs -- the probe chunk
+> moves with the frame range -- so its scale factor 0.70/0.21 = 3.33 hits
+> the `kMaxStretch` clamp of 2.0. Only the 0–200 px bin is affected, and
+> the result above is with that clamp in force. A physical floor on σ at
+> the pixel's own 0.29 px would make the curve independent of the probe
+> range; it is not done.
 
 ### 2.7 Stage 5: spot shape at high angle
 
@@ -1800,10 +1864,12 @@ premise is untouched: a 1.6-pixel mean parallax shift is not something any
 of Stages 2–3 addressed.
 
 **Stage 4 is now done too, and no reference program is ahead of PL at
-either cutoff.** `pl_s14` refines to Rfree **0.1891** at 1.30 Å — ahead of
-DIALS (0.1905, 2.4σ), Mosflm (0.1970) and XDS (0.2023) — and **0.1778** at
-1.50 Å, ahead of Mosflm (0.1802), DIALS (0.1821, 6.7σ) and XDS (0.1919),
-all paired on four free sets. Stage 1's verdict on COMBINE is reversed,
+either cutoff.** `pl_wn` — `pl_s14` plus the width-invariant profile of
+§2.6 items 10–14 — refines to Rfree **0.1880** at 1.30 Å, ahead of DIALS
+(0.1905, 3.7σ), Mosflm (0.1970) and XDS (0.2023), and **0.1764** at 1.50 Å,
+ahead of Mosflm (0.1802), DIALS (0.1821, 9.2σ) and XDS (0.1919), all paired
+on four free sets. (`pl_s14` itself was 0.1891 and 0.1778, each 2.0σ
+behind `pl_wn`.) Stage 1's verdict on COMBINE is reversed,
 because the profile column is usable once its learners are pooled. The
 CC½ half of the gate is retired as a diagnostic: it ranked PL's four
 variants in the reverse order of refinement (§2.6 item 8).
@@ -1826,8 +1892,17 @@ fitting earns its variance reduction. PL's two columns fail at opposite
 ends (summation level on strong and 2.3× on weak; profile 1.28× on weak and
 2.5× on strong), which is the signature of a profile of the wrong *shape*,
 the same defect that leaves ΣIPR/ΣI at 1.25 near the beam and 0.85 at the
-edge. So the next piece of work is the **width-invariant profile** of §2.6
-item 6: splat each learner at offsets divided by its own local measured
-width, learn one shape, scale it back per reflection. Both open deficits
-route through it. Stage 5's spot shape keeps its place behind that, and its
-premise is untouched.
+edge. The piece of work that followed was the **width-invariant profile**
+of §2.6 item 6, and it is now built, measured and on by default (items
+10–14): `σ(r)` from beam-centre radial binning of strong spots, every
+offset divided by it, Rfree better in all four free sets at both cutoffs.
+
+It did not close either deficit. Outer CC½ is 0.419 against DIALS's 0.664
+and overall R-meas 0.168 against 0.144, and the weak-reflection R-meas
+deficit is intact. What the width work did do is *separate* the two defects
+the ratio was mixing: the resolution trend is down 40% and the near-constant
+`IPR > I` level is now the whole of what remains (item 13). That level is a
+shape difference between the learner population and everything that gets
+fitted — not a normalisation, not positional scatter, and only a tenth the
+profile tail's zero clip. It is the next piece of work, and Stage 5's spot
+shape keeps its place behind it with its premise untouched.
