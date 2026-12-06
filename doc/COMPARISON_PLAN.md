@@ -1891,7 +1891,107 @@ The combination happens at merge time. `I` stays summation.
 > One wart fixed in passing: `PEAKHALF` pins the box and skips the
 > strong-spot probe, so `PROFILE WIDTHNORM ON` silently did nothing
 > alongside it — two runs that differed only by the keyword came out
-> byte-identical. It now warns.
+> byte-identical. It now warns -- see item 18 for the
+> warning's own bug.
+>
+> **17. Verdict on flux weighting: it loses, and it disqualifies `ΣIPR/ΣI`
+> as a gate.** The full 2400-frame sweep, merged at matched limits and
+> refined paired on the four free sets:
+>
+> | | 1.30 Å | 1.50 Å |
+> | --- | --- | --- |
+> | `pl_wn` (width norm, unweighted pooling) | **0.1880** | **0.1764** |
+> | `pl_fw` (+ flux weighting) | 0.1894 | 0.1769 |
+> | difference | +0.0014 (6.0σ) | +0.0005 (19.0σ) |
+>
+> Worse in all four free sets at both cutoffs. The `native-sum` control is
+> exactly **0.0000** in every set (0.1942 / 0.1908 / 0.1955 / 0.1920 either
+> way), so, as with the width change, the keyword acts only through the
+> profile column — and here it made that column worse.
+>
+> It did so while making every diagnostic look better. On the same sweep
+> `ΣIPR/ΣI` improved from mean \|1 − r\| 0.074 to **0.055** and spread
+> 0.255 to **0.177**, worst shell 1.198 to **1.102**; merged outer CC½ rose
+> 0.419 to **0.449**. Refinement says the opposite. **`ΣIPR/ΣI` is
+> therefore retired as a gate**, on the same grounds as outer CC½ in item 8:
+> four stages running, a proxy has disagreed with paired refinement.
+>
+> The reason is visible in the intensity deciles, and it is not that the
+> estimator was wrong. Flux weighting is the unbiased estimator of a shape
+> the learners *share*, and item 16's instrumentation stands. But the
+> learners in a slot do not share one shape, and a flux-weighted mean is
+> dominated by the strongest of them. R-meas against DIALS by decile, the
+> same 300-frame runs, profile column:
+>
+> | decile ⟨I⟩ (`s4wn`'s) | 0.49 | 0.98 | 2.56 | 11.20 | 73.89 |
+> | --- | --- | --- | --- | --- | --- |
+> | `s4wn` width norm, 5×5 | 1.099 | 1.073 | 1.084 | 1.214 | 1.967 |
+> | `s4fw` + flux weight | 1.123 | 1.077 | 1.081 | **1.189** | **1.714** |
+>
+> (Deciles are formed within each file, so `s4fw`'s own ⟨I⟩ differ a little:
+> 0.52, 1.03, 2.61, 10.71, 65.02.)
+>
+> Flux weighting buys the **strong** end (the top decile by 13%) and pays
+> for it at the **weak** end, which is the only end profile fitting exists
+> to serve, and the end that sets Rfree at 1.30 Å. The strong reflections
+> were never the profile column's job: `scale-cmb` already takes summation
+> there, where PL is level with DIALS (ratio 1.010). So the "bias" item 16
+> removed was a useful tilt of the profile toward the weak population it is
+> applied to, and removing it was a trade in the wrong direction.
+>
+> **This is the rule the stage ends on: fit the profile to the population
+> it will be applied to, not to an unbiased estimate of a common shape.**
+> `PROFILE FLUXWEIGHT` is kept as a keyword, **off**, beside
+> `PROFILE RADIALFRAME` and `SCALE DECAY`.
+>
+> **18. What is left of the level is not the tiling, and a global profile
+> proves it.** With `ΣIPR/ΣI` retired, the level has to be read on R-meas
+> by decile. The profile column's excess over DIALS is concentrated almost
+> entirely on the strong reflections — 2.23× on the top decile of the full
+> sweep against 1.01× for PL's own summation column — and the obvious
+> candidate was the 5×5 tiling, whose shape steps across a tile boundary
+> would hit symmetry equivalents systematically while hiding under Poisson
+> noise on weak spots. Measured on 300 frames:
+>
+> | | profile slots | top-decile ratio |
+> | --- | --- | --- |
+> | `s4wn` | 5×5 | 1.967 |
+> | `s4n1` | 1×1, one global profile | 1.768 |
+> | `s4fw` | 5×5 + flux weight | 1.714 |
+>
+> Collapsing twenty-five tiles to one removes about a fifth of the excess
+> (0.967 → 0.768) — less than flux weighting removes on its own. **The
+> dominant term survives a single global profile**, so it is not a slot
+> discretisation and no amount of retiling or interpolating between tiles
+> will reach it. It is the one structural difference from XDS and DIALS
+> that remains: PL fits a 2D profile to each *frame's slice* of a
+> reflection, against a shape pooled over the whole sweep, so the narrower
+> footprint of a partial slice at the edge of a reflection's rotation range
+> is fitted with the broader central shape. That error's sign depends on
+> where the reflection falls relative to the frame boundaries, which is
+> exactly what differs between symmetry equivalents. Item 5 already
+> rejected the existing `PROFILE 3D` path and named the alternative: a
+> frame in which the spot shape is approximately invariant. The width
+> normalisation of items 10–14 is that transform in the radial direction
+> only; the rotation direction is untouched, and it is what is left.
+>
+> Two carried-over items closed on the way, both negatives:
+>
+> - **A physical floor on σ is unnecessary**, because the stretch clamp
+>   already subsumes it. A pixel-grid second moment cannot fall below
+>   1/√12 = 0.289 px, and this sweep's innermost bin reads 0.21 px — but
+>   `kMaxStretch` = 2.0 bites at every σ below ref/2 = 0.350 px, so the
+>   floor would move the bin and the clamp would pin it to the same value.
+>   It could only matter if the reference σ fell below 0.578 px. The bin in
+>   question is inside the beamstop shadow in any case.
+> - **The `WIDTHNORM` warning of item 14 was itself wrong** and fired on
+>   every ordinary run: its condition was "no curve yet", but
+>   `make_process_request` is called by the strong-spot probe that measures
+>   the curve, before it has measured anything. `plFW`'s log carries one
+>   such spurious line. It now tests the exact complement of the probe's
+>   own gate — the box being pinned — which still covers the case it is for,
+>   a probe that ran but filled no bin. Verified both ways: silent on an
+>   ordinary run, once with `PEAKHALF 4`.
 
 ### 2.7 Stage 5: spot shape at high angle
 
@@ -2019,5 +2119,30 @@ the ratio was mixing: the resolution trend is down 40% and the near-constant
 `IPR > I` level is now the whole of what remains (item 13). That level is a
 shape difference between the learner population and everything that gets
 fitted — not a normalisation, not positional scatter, and only a tenth the
-profile tail's zero clip. It is the next piece of work, and Stage 5's spot
-shape keeps its place behind it with its premise untouched.
+profile tail's zero clip.
+
+**Correcting the level made refinement worse, and that is the stage's last
+result.** The level was traced to the pooling estimator, which was biased
+broad (item 16); the unbiased flux-weighted estimator halved `ΣIPR/ΣI`
+again and raised outer CC½, and lost paired Rfree in all four free sets at
+both cutoffs (item 17). The deciles say why: it buys the strong reflections,
+which `scale-cmb` already takes from summation, and pays at the weak end,
+which is the only end profile fitting serves. **`ΣIPR/ΣI` joins outer CC½
+as a retired gate** — four stages running, a proxy has disagreed with paired
+refinement — and the rule the stage ends on is to fit the profile to the
+population it will be applied to, not to an unbiased estimate of a common
+shape. `pl_wn` stands as the shipped configuration.
+
+**What leads next is the rotation direction.** Read on R-meas by decile
+instead, the profile column's excess over DIALS is almost all on the strong
+reflections (2.23× on the top decile against 1.01× for PL's own summation),
+and it **survives collapsing the 5×5 tiling to one global profile** — which
+removes only a fifth of it (item 18). So it is not slot discretisation, and
+retiling or interpolating between tiles cannot reach it. The one structural
+difference left from XDS and DIALS is that PL fits a 2D profile to each
+frame's *slice* of a reflection against a shape pooled over the whole sweep.
+Item 5 rejected the existing `PROFILE 3D` path and named the alternative: a
+frame in which the spot shape is approximately invariant. Items 10–14 built
+that transform in the radial direction; the rotation direction is untouched,
+and it is the next piece of work. Stage 5's spot shape keeps its place
+behind it with its premise untouched.
