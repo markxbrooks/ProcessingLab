@@ -1673,6 +1673,47 @@ The combination happens at merge time. `I` stays summation.
 > Decided by paired Rfree and the R-meas deciles on the full sweep, not by
 > any of the above: the keyword stays **off by default** until that lands.
 
+> **13. The level is not the profile tail's zero clip. That accounts for
+> about one point of twenty.** `FineGrid::sample` returns
+> `max(acc / wsum, 0.0)`, so the pooled profile's noisy tail is rectified
+> into a positive pedestal. For `P = Q + ε` with ε ≥ 0 where `Q ≈ 0`, the
+> fit reads `(Q·P)·ΣP/(P·P) ≈ 1 + Σε` — first order in the pedestal mass
+> against second order in its square — and the clip's bias per cell is
+> `0.4·σ_noise`, which is largest in the cells only the most-stretched
+> inner spots reach. That predicts both the level *and* its residual
+> inner-to-outer trend, so it was worth a probe build with the clip removed:
+>
+> | shell | 5×5 | 5×5 no clip | widthnorm | widthnorm no clip |
+> | --- | --- | --- | --- | --- |
+> | 20–6 Å | 1.362 | 1.343 | 1.220 | 1.177 |
+> | 4–3 Å | 1.284 | 1.274 | 1.283 | 1.273 |
+> | 1.40–1.30 Å | 0.939 | 0.928 | 1.083 | 1.079 |
+> | spread | 0.428 | 0.422 | 0.232 | 0.229 |
+> | mean \|1 − r\| | 0.133 | 0.129 | 0.138 | **0.126** |
+>
+> Every shell moves down, by a uniform 0.009–0.011 (0.019 and 0.043 in the
+> innermost). So `Σε ≈ 0.01`: real, consistent, in the predicted direction,
+> and **a tenth of the effect**. It does not explain the 1.18-to-1.08
+> residual trend either. Worth taking on its own merits — it is a one-line
+> removal that improves every shell and the mean — but it is a separate
+> change from the width work and has to clear paired Rfree on its own, so
+> it is **not** folded into the sweep now in flight.
+>
+> What the level is remains open, and the search is now better bounded. It
+> is not a scale: the per-reflection fit `I = (ΣP(od − b))·ΣP/ΣP²` is
+> algebraically invariant to the profile's amplitude, so no normalisation
+> of `P` — including `ΣP ≠ 1` from aliasing a 0.37 px spot onto a 1 px
+> lattice — can produce it. It has to be a *shape* difference between the
+> profile and the mean shape of the population being fitted, because
+> `⟨IPR⟩ = I·(P·⟨Q⟩)·ΣP/(P·P)` equals `I·ΣP` exactly when `P = ⟨Q⟩`. Note
+> that this also acquits positional scatter, which was the leading
+> candidate: learners splatted at predicted centres make `P` precisely the
+> scatter-averaged `⟨Q_e⟩`, so the fit is unbiased over the ensemble, and
+> the comment in `StandardProfile.cpp` claiming as much is right. The live
+> suspects are differences between the *learner* population — summation
+> I/σ ≥ 3, no overloaded pixel, positive box volume — and everything that
+> gets fitted.
+
 ### 2.7 Stage 5: spot shape at high angle
 
 DIALS models the 0.45 mm silicon sensor; PL does not. At 1.5 Å the beam
