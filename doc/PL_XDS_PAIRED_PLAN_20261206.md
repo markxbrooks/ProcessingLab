@@ -275,3 +275,107 @@ Stated so it can be falsified rather than argued:
    shown to move Rfree.
 3. If freezing the spindle axis (lever 5) changes nothing, PL's 0.126° tilt
    is harmless and the §1 difference closes as a convention note.
+
+## 7. Results: levers 1 and 2 as built (2026-12-06)
+
+Both levers are implemented and landed (they arrived in the tree as part of
+`c97b58d`). `CONTROL GAPFIT ON [frac]`, default OFF.
+
+**The two levers turned out to be coupled, and §4's ordering was wrong.**
+Lever 1 is unobservable on its own: the profile fit bails on `!obs.ok` at
+`StandardProfile.cpp:591`, and `ok` is set by the very `n_masked > 0` guard
+lever 2 relaxes. The first version of the lever-1 unit test failed for
+exactly that reason — the masked box never reached the fit. They had to
+land together, and the test now sets `min_valid_peak_frac` so the fit is
+reachable at all.
+
+Gates: default output **byte-identical** on a 12-frame run
+(`md5 f69d858c703e9ba11837a39f390887e3` with the lever present and absent),
+**ctest 90/90**.
+
+### 7.1 Threshold scan, 300 frames
+
+| GAPFIT | integrated | `!ok` omits | obs vs off |
+| --- | ---: | ---: | ---: |
+| off | 181,612 | 129,712 | — |
+| 0.33 | 186,257 | 87,980 | +2.56% |
+| 0.50 | 185,402 | 96,196 | +2.09% |
+| **0.67** | 184,436 | 100,867 | **+1.56%** |
+
+### 7.2 The scan is a trade, not a win — and the profile column pays
+
+R-meas against DIALS by intensity decile, **profile (`IPR`) column**:
+
+| decile ⟨I⟩ | 0.5 | 1.0 | 1.7 | 2.6 | 4.0 | 6.4 | 10.8 | 20 | 67 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| off | 1.124 | 1.086 | 1.103 | 1.094 | 1.115 | 1.126 | 1.169 | 1.267 | 1.616 |
+| 0.33 | 1.085 | 1.087 | 1.072 | 1.081 | 1.120 | 1.140 | 1.206 | 1.335 | 1.890 |
+| 0.50 | 1.099 | 1.087 | 1.066 | 1.082 | 1.125 | 1.147 | 1.227 | 1.353 | 1.932 |
+| **0.67** | **1.081** | **1.083** | **1.062** | **1.062** | **1.105** | **1.125** | 1.186 | 1.320 | 1.854 |
+
+Deciles 2–7 improve; 8–10 degrade. **0.67 dominates both looser thresholds
+at every decile**, so it is the only threshold worth a full sweep.
+
+The first explanation offered for the strong-end loss — that writing the
+profile value into `row.intensity` pollutes the summation column — was
+**tested and refuted**. Same runs, **summation (`I`) column**:
+
+| decile ⟨I⟩ | 1.0 | 1.7 | 2.6 | 3.9 | 6.2 | 10.2 | 18.6 | 57 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| off | 1.256 | 1.151 | 1.091 | 1.061 | 0.986 | 0.973 | 0.943 | 0.958 |
+| 0.67 | **1.217** | **1.120** | **1.074** | **1.045** | **0.982** | **0.969** | **0.942** | 0.998 |
+
+The summation column is *better* at deciles 3–6 and still ahead of DIALS on
+the strong end (0.998 ≤ 1). The whole degradation is inside the profile
+column.
+
+**The mechanism is extrapolation.** `iprf = numer * pr3 / pr4_valid` fits
+the amplitude on the valid pixels and multiplies by the whole profile's
+volume, so any profile *shape* error is scaled by roughly the inverse of the
+valid fraction. Strong reflections are where PL's shape error already
+dominates — the profile column is 2.23× DIALS on the top decile of the full
+sweep against 1.01× for its own summation (§4's note, and `COMPARISON_PLAN`
+§2.6 item 18). Recovering a slice from two thirds of its box amplifies
+exactly that error. It also explains why the *strictest* threshold won:
+less extrapolation.
+
+**Indicated next lever**, on this evidence: admit a clipped slice only below
+an I/σ ceiling, where profile fitting genuinely beats summation. The decile
+crossover sits around ⟨I⟩ ≈ 7–11. That is a separate lever and a separate
+run; it must not be stacked on the one being measured.
+
+### 7.3 Full sweep
+
+GAPFIT 0.67 over 2400 frames does what the scan predicted:
+
+| | predictions | integrated | `!ok` omits |
+| --- | ---: | ---: | ---: |
+| xds-mode baseline | 11,516,441 | 1,452,881 | 1,043,697 |
+| GAPFIT 0.67 | 11,223,422 | **1,477,103** | **845,420** |
+
+Omits −19.0%, observations **+1.67%** (the scan predicted +1.56%).
+
+**The verdict is still open.** Paired four-set Rfree decides it, and that
+needs a baseline from the *same* binary: `pl_wn` predates `1e577e6` and
+`c97b58d`, so measuring GAPFIT against it would conflate the lever with
+another stream's box-sizing and outlier-gating changes. Both sweeps are
+therefore being run again from one binary.
+
+### 7.4 Two operational traps, both paid for
+
+- **Never run two PL processes against the same HDF5 master.** Doing so
+  killed a sweep at frame 1945 with
+  `Hdf5ImageReader: failed to open`. The master file does not tolerate
+  concurrent openers, process-level as well as thread-level (the thread-level
+  case was already known for `FINDSPOTS NPROC>1`). All sweeps run
+  sequentially.
+- **A full disk fails at the MTZ write, after a 38-minute integration.**
+  `/System/Volumes/Data` hit 100% (3.7 GiB free of 460 GiB) and a completed
+  sweep — 1,477,103 reflections integrated — died with
+  `MtzAdapter::write_mosflm failed`, leaving a 4096-byte stub and nothing to
+  analyse. Check free space before a sweep: each run writes ~214 MB
+  (`correct.mtz` + `process.mtz`).
+- The session scratchpad is genuinely volatile: it was cleared mid-task,
+  taking both binaries, both sweeps and all scratch logs. Only committed
+  code and the staged `session_20261204_headtohead` tree survived. Numbers
+  worth keeping belong in this file, which is why §7 exists.
