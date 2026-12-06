@@ -1337,8 +1337,16 @@ The combination happens at merge time. `I` stays summation.
 > **Stage 4's verdict, then: the profile column is fixed and the gate's
 > CC½ half is blocked elsewhere.** Step 1 took Rfree to DIALS's level and
 > made COMBINE win; steps 2 and 3 are answered as far as the profile can
-> answer them. Pushing outer CC½ from 0.45 to 0.55 is a *scaling* problem,
-> and it should be its own stage rather than more profile work.
+> answer them.
+>
+> **The inference drawn here — that the rest is a scaling problem, and
+> specifically absorption — was tested and is wrong. Item 9 has the
+> refutation.** The three readings above are sound as observations; what
+> does not follow is "systematic, therefore multiplicative, therefore
+> absorption". The first reading is the weak one: a *shell* statistic is
+> intensity-weighted and mixes two populations, so "worst in the lowest
+> shell" does not locate the error on the strong reflections, which is
+> where a crystal-path error would have to live.
 >
 > **Decay is already ruled out, and it cost nothing to rule out.**
 > `SCALE DECAY ON` is a keyword, so the probe was one line of input against
@@ -1349,10 +1357,9 @@ The combination happens at merge time. `I` stays summation.
 > 1.561), and paired Rfree is **+0.0000 in all four free sets**. There is
 > essentially no radiation damage in this data.
 >
-> So the next stage is **absorption**, not decay: the one correction PL
-> lacks entirely, and the only one of the three whose form is
-> direction-dependent — which is what makes symmetry mates recorded at
-> different orientations disagree, and what the evidence above describes.
+> Decay being nil left **absorption** as the candidate — the one correction
+> PL lacks entirely, and the only direction-dependent one. That is the
+> hypothesis item 9 goes on to refute.
 >
 > **8. Verdict. The configuration that refines best is the one the gate's
 > CC½ half ranks worst, and PL is now ahead of all three programs at
@@ -1419,6 +1426,94 @@ The combination happens at merge time. `I` stays summation.
 > it is a real difference, and item 7 says where it comes from: a scaling
 > model with one term. That is the next stage's subject, not a reason to
 > hold Stage 4 open.
+>
+> **9. Absorption refuted. PL's R-meas deficit is entirely a
+> weak-reflection deficit, and it routes back to the profile model.**
+> Item 7 proposed an absorption stage. Two measurements killed it before a
+> line of it was written.
+>
+> **The residual map fails its control.** `scale_residual.py` bins
+> post-scaling symmetry-mate ratios by the crystal-frame direction of `s1`
+> and by detector position, each against a shuffled noise floor. (Note that
+> the polar angle cannot discriminate: a rotation about the spindle
+> preserves the component of `s1` along it, so cos(angle to spindle) is
+> identical in both frames — only the azimuth differs. And because the two
+> binnings share that component, each is reported again with the other's
+> cell means divided out.) On `pl_s14`, 6–2 Å:
+>
+> | | sd | floor | excess | peak-to-peak |
+> | --- | --- | --- | --- | --- |
+> | crystal frame | 0.0170 | 0.0019 | 8.8× | 0.107 |
+> | detector position | 0.0159 | 0.0024 | 6.7× | 0.082 |
+> | random (control) | 0.0020 | 0.0023 | 0.9× | 0.008 |
+> | crystal \| detector removed | 0.0143 | 0.0019 | 7.5× | 0.096 |
+> | detector \| crystal removed | 0.0126 | 0.0022 | 5.7× | 0.074 |
+>
+> Real structure, ~1.5 % sd, in both frames independently — and **DIALS,
+> which fits an absorption surface, shows *more* of it** (crystal frame
+> 0.0238 at 13.0×, and 0.0179 at 9.7× after conditioning) while having the
+> better R-meas. Its geometry check passes identically (median relative
+> error +0.001, corr 0.9997), and Pointless gives both the identity reindex
+> operator, so the comparison is sound. The amplitude of this structure
+> does not predict merge quality, so it cannot justify building a
+> correction.
+>
+> **The decile decomposition says where the deficit actually is.** R-meas is
+> intensity-weighted, and a weak reflection contributes an absolute
+> deviation of order σ to its numerator while adding almost nothing to its
+> denominator — so a shell mixes two populations. Split by decile of the
+> group mean instead (`rmeas_deciles.py`, both files re-merged in P4₁‐2₁‐2 from
+> their own indices, 20–1.5 Å), PL against DIALS:
+>
+> | decile | ⟨I⟩ | PL `I` / DIALS | PL `IPR` / DIALS |
+> | --- | --- | --- | --- |
+> | 1 | 0.15 | **2.335** | 1.276 |
+> | 2 | 0.64 | 1.481 | 1.137 |
+> | 3 | 1.21 | 1.306 | 1.114 |
+> | 5 | 2.96 | 1.147 | 1.135 |
+> | 7 | 6.91 | 1.055 | 1.226 |
+> | 9 | 20.63 | 1.001 | 1.622 |
+> | 10 | 65.20 | 1.010 | **2.471** |
+>
+> The control that this is the same quantity Aimless reports: by shell the
+> ratio runs 1.106 at 20–6 Å to 1.300 at 1.65–1.50 Å, matching the measured
+> R-meas gap.
+>
+> **And the decisive test: inside the 20–6 Å shell, on strong reflections PL
+> is level with DIALS or better** — deciles 6 to 10 give 0.992, 1.040,
+> 0.979, 1.015 and **0.947**, against 1.409 in the weakest decile. Strong
+> low-resolution reflections are precisely where counting error is
+> negligible and a multiplicative crystal-path error of the ~1.5 % the
+> residual map suggested would have to appear. It does not appear. **PL has
+> no uncorrected multiplicative systematic of any consequence**, and
+> absorption is off the table — as are modulation, decay and a scale error,
+> which are all multiplicative too.
+>
+> (An earlier pass of this measurement selected `I > 3σ` and reported the
+> *unweighted* median of |ΔI|/⟨I⟩, on which PL beats DIALS in every shell.
+> That contradicted Aimless and was the artefact of the cut and the
+> weighting, not a result. `rmeas_deciles.py` prints the by-shell control
+> precisely so this cannot be mistaken again.)
+>
+> **What it leaves is the profile model, from a second independent
+> direction.** The two columns fail at opposite ends — summation is level
+> with DIALS on strong reflections and 2.3× worse on the weakest, profile is
+> 1.28× on the weakest and 2.5× worse on the strongest — which is exactly
+> the signature of a profile whose *shape* is wrong: too broad where the
+> spots are narrow, too narrow where they are broad (item 6). Weak
+> reflections are where profile fitting earns its variance reduction, and
+> PL cannot collect it while the profile is 2.5× worse than DIALS's on
+> strong reflections, because that caps how much profile weight the
+> combination dares use. Aimless chooses `w = 1/(1+(Iraw/1.3)³)`, so
+> profile dominates only below ⟨I⟩ ≈ 1.3 — deciles 1 to 3, just where PL's
+> profile does beat its summation. The crossover is right; the column is
+> not good enough to extend it.
+>
+> **So the next stage is the width-invariant profile of item 6, not
+> scaling.** Both open deficits — outer-shell CC½ and weak-reflection
+> R-meas — route through the accuracy of the profile column, and the
+> near-constant low-resolution `IPR > I` level is the same defect seen a
+> third way.
 
 ### 2.7 Stage 5: spot shape at high angle
 
@@ -1514,17 +1609,26 @@ because the profile column is usable once its learners are pooled. The
 CC½ half of the gate is retired as a diagnostic: it ranked PL's four
 variants in the reverse order of refinement (§2.6 item 8).
 
-**What leads next is not Stage 5.** The outer-shell CC½ gap to DIALS is
-still real and large (0.43 against 0.664, far outside the ±0.014 noise of
-that statistic), and §2.6 item 7 localises it: PL's R-meas is worst in the
-*lowest* shell, the error model fits `a > 1` there, and
-`refine_batch_scales` fits a smoothed scale per frame and nothing else —
-no decay by default and **no absorption correction at all**, where XDS
-applies `DECAY MODULATION ABSORPTION` and DIALS fits scale(φ) ×
-relative-B(φ) × an absorption surface. A scaling stage should come before
-Stage 5's spot shape: it is diagnosed and it explains both ends of the
-residual. Its cheap probe is already spent — `SCALE DECAY ON` fits
-B = 0.176 Å² over the whole sweep and moves paired Rfree by +0.0000 in all
-four sets, so there is no radiation damage here — which leaves
-**absorption**, the one correction PL has no form of at all and the only
-direction-dependent one.
+**What leads next is the profile model, and it is not a scaling stage.**
+Two deficits are still open: outer-shell CC½ against DIALS (0.43 against
+0.664, far outside the ±0.014 noise of that statistic) and overall R-meas
+(0.145 against 0.128 at 1.50 Å). A scaling stage was proposed for them and
+then **ruled out by measurement** (§2.6 items 7 and 9): `SCALE DECAY ON`
+fits B = 0.176 Å² over the whole sweep and moves paired Rfree by +0.0000 in
+all four sets, and — decisively — inside the 20–6 Å shell PL is level with
+DIALS or better on the strong reflections (deciles 6–10: 0.992, 1.040,
+0.979, 1.015, 0.947), which is exactly where absorption, modulation, decay
+or a scale error would have to show. PL has no uncorrected multiplicative
+systematic of consequence.
+
+PL's R-meas deficit is entirely a **weak-reflection** deficit — 2.3× DIALS
+at ⟨I⟩ = 0.15, 1.01× at ⟨I⟩ = 65 — and weak reflections are where profile
+fitting earns its variance reduction. PL's two columns fail at opposite
+ends (summation level on strong and 2.3× on weak; profile 1.28× on weak and
+2.5× on strong), which is the signature of a profile of the wrong *shape*,
+the same defect that leaves ΣIPR/ΣI at 1.25 near the beam and 0.85 at the
+edge. So the next piece of work is the **width-invariant profile** of §2.6
+item 6: splat each learner at offsets divided by its own local measured
+width, learn one shape, scale it back per reflection. Both open deficits
+route through it. Stage 5's spot shape keeps its place behind that, and its
+premise is untouched.

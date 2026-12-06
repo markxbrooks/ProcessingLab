@@ -150,6 +150,43 @@ and the gate metrics slightly the wrong way, so 9x9 was not shipped. Use
 this tool to decide whether the profile column is *usable* -- it is what
 showed it was not at 0.55, and it localised both of its defects -- then
 judge changes by paired Rfree and CC1/2, not by flatness.
+
+`rmeas_deciles.py` decomposes R-meas by intensity instead of by resolution,
+for two programs re-merged in the same space group from their own unmerged
+indices:
+
+```bash
+ccp4-python $T/rmeas_deciles.py $S/pl_s14/correct.mtz \
+    $S/dials/scaled_unmerged.mtz --shells
+```
+
+A shell mixes two populations, because R-meas is intensity-weighted and a
+weak reflection contributes an absolute deviation of order sigma to the
+numerator while adding almost nothing to the denominator. Deciles of the
+group mean separate them, and that is what localised PL's deficit: 2.3x
+DIALS at <I> = 0.15 falling monotonically to 1.01x at <I> = 65, i.e.
+entirely a weak-reflection deficit. `--shells` prints the by-shell control
+showing the statistic reproduces Aimless's R-meas ratios.
+
+Run it with `--dmax 20 --dmin 6` to test for a multiplicative systematic.
+Absorption, modulation, decay and a scale error all act multiplicatively,
+so they must show on the *strong* reflections of a low-resolution shell,
+where counting error is negligible. PL comes out at 0.992, 1.040, 0.979,
+1.015 and 0.947 in deciles 6-10 there -- level with DIALS or better -- which
+is how the absorption stage was ruled out before any of it was written.
+
+`scale_residual.py` is the diagnostic that proposed that stage, and it is
+kept as the example of one that **fails its control**: it finds real
+crystal-frame structure in PL's post-scaling residuals (8.8x a shuffled
+noise floor), and DIALS -- which fits an absorption surface -- shows more
+(13.0x) while having the better R-meas. Read its output as "there is
+structure here", never as "therefore build the correction".
+
+```bash
+ccp4-python $T/scale_residual.py $S/pl_s14/correct.mtz
+ccp4-python $T/scale_residual.py $S/dials/scaled_unmerged.mtz \
+    --in $S/pl_s14/full.in
+```
 It is worth watching for observations going missing for a reason nobody has
 found yet, which is what caught the `exclude_cusp` bug.
 
