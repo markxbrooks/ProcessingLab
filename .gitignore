@@ -16,6 +16,7 @@
 *.mtz
 # Build directories
 build/
+config.*
 bin/*
 _build/
 GXPARM.XDS
