@@ -186,6 +186,13 @@ struct MeasurementBoxSettings {
     /// pixels are skipped; the spot is omitted only when no valid peak
     /// pixel remains.
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask{};
+    /// Smallest fraction of the peak box that must be unmasked for the slice
+    /// to be kept and measured by the profile column alone. At 1.0 a single
+    /// masked peak pixel omits the slice, which is the historical
+    /// MOSFLM-strict behaviour and the default until the lever is measured.
+    /// Below 1.0 the clipped box is kept with
+    /// :attr:`MeasObservation::summation_invalid` set.
+    double min_valid_peak_frac{1.0};
     /// Aperture correction: intensities are divided by the fraction of the
     /// spot's flux the peak box encloses at that position (unset: none).
     std::optional<ApertureMap> aperture{};
@@ -199,8 +206,25 @@ struct MeasObservation : IntegratedReflection {
     double xobs_px{std::numeric_limits<double>::quiet_NaN()};
     double yobs_px{std::numeric_limits<double>::quiet_NaN()};
     bool overlapped{false};
-    /// Peak pixels that were masked (−1) or overloaded (−2); masked ⇒ !ok.
+    /// Peak pixels that were masked (DEFPIX-untrusted or −1).
+    ///
+    /// A masked peak pixel used to force ``!ok``, which omitted the slice
+    /// before either integrator saw it. On an Eiger that is a module-gap
+    /// cull: 9.1% of thaumatin's predicted slices, 1.04 M of them, all on
+    /// the gap bands (``doc/PL_XDS_PAIRED_PLAN_20261206.md`` §2). Summation
+    /// genuinely cannot measure such a box, but the profile fit can -- it
+    /// fits over the valid pixels and rescales by ΣP/ΣP²|valid -- so the box
+    /// is now kept when the valid fraction clears
+    /// :attr:`MeasurementBoxSettings::min_valid_peak_frac`, with
+    /// :attr:`summation_invalid` set to say the summation column is not
+    /// usable for it.
     int n_masked{0};
+    /// Peak pixels actually summed (not masked, not overloaded).
+    int n_valid_peak{0};
+    /// Set when the box is clipped enough that only the profile column is
+    /// trustworthy. ``ok`` stays true: the slice is measurable, just not by
+    /// summation.
+    bool summation_invalid{false};
     int n_overload{0};
     int n_bg_rejected{0};
     int box_half_px{0};

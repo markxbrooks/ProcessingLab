@@ -6,6 +6,7 @@
 #include "test_util.hpp"
 
 #include <cmath>
+#include <memory>
 #include <cstdint>
 #include <set>
 #include <vector>
@@ -332,6 +333,68 @@ int main() {
     const double own_rad = rad[0].profile_intensity / rad[0].summation_intensity;
     CHECK(std::fabs(own_lab - 1.0) < 0.10);
     CHECK(std::fabs(own_rad - 1.0) < 0.10);
+
+    // DEFPIX-untrusted pixels must be excluded from the fit even though
+    // their raw value is a perfectly ordinary non-negative count. The fit
+    // used to test only ``raw < 0``, which is the hardware mask; MeasIntegrator
+    // counts both kinds in ``n_masked``. Invisible while a masked peak pixel
+    // omits the whole box upstream, and a live bug as soon as that is relaxed.
+    DiffractionImage image5;
+    image5.metadata = image.metadata;
+    image5.pixels.assign(64u * 64u, 50);
+    for (int i = 0; i < 12; ++i) {
+        plant_gaussian(image5, 32, 32, 1.5, 600.0);
+    }
+    // A bright stripe of plausible counts across one side of the peak box,
+    // marked untrusted by DEFPIX. Honouring the mask ignores it; the old
+    // code adds it to the fit and reads the spot high.
+    for (int dr = -3; dr <= 3; ++dr) {
+        image5.pixels[static_cast<std::size_t>((32 + dr) * 64 + 35)] = 4000;
+    }
+    std::vector<PredictedReflection> preds5;
+    for (int i = 0; i < 12; ++i) {
+        PredictedReflection p;
+        p.h = i + 1;
+        p.x_mm = 0.0;
+        p.y_mm = 0.0;
+        preds5.push_back(p);
+    }
+    StandardProfileSettings ps5;
+    ps5.box.separation_x_mm = 1.0;
+    ps5.box.separation_y_mm = 1.0;
+    ps5.box.peak_half_px = 3;
+    ps5.box.bg_rim_px = 2;
+    ps5.box.mark_overlaps = false;
+    ps5.learn_min_isigi = 3.0;
+    ps5.min_learners = 5;
+    ps5.prefer_profile = true;
+    ps5.n_bins_x = 1;
+    ps5.n_bins_y = 1;
+    const IntegrationRequest ireq5{image5, det, preds5, iset};
+    const auto unmasked = StandardProfileFitter{}.fit(ireq5, ps5);
+
+    auto defpix = std::make_shared<std::vector<std::uint8_t>>(64u * 64u, 1);
+    for (int dr = -3; dr <= 3; ++dr) {
+        (*defpix)[static_cast<std::size_t>((32 + dr) * 64 + 35)] = 0;
+    }
+    ps5.box.defpix_mask = defpix;
+    ps5.box.trusted_width = 64;
+    // Without this the box is omitted before the fit runs (n_masked > 0),
+    // so the fit's valid-pixel test is unobservable. 7 of 49 peak pixels
+    // are masked here, so 0.5 admits it.
+    ps5.box.min_valid_peak_frac = 0.5;
+    const auto masked = StandardProfileFitter{}.fit(ireq5, ps5);
+
+    CHECK_EQ(unmasked.size(), 12u);
+    CHECK_EQ(masked.size(), 12u);
+    CHECK(unmasked[0].profile_ok);
+    CHECK(masked[0].profile_ok);
+    // The mask has to change the answer: if it did not, the fit is not
+    // consulting it and this test would pass vacuously.
+    CHECK(masked[0].profile_intensity != unmasked[0].profile_intensity);
+    // And it has to change it the right way -- the stripe is spurious flux,
+    // so ignoring it reads lower.
+    CHECK(masked[0].profile_intensity < unmasked[0].profile_intensity);
 
     return mosflm_test::finish("standard_profile");
 }

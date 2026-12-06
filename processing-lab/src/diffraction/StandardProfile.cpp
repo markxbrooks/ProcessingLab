@@ -381,6 +381,26 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     }
     const auto* tmask =
         settings.box.trusted_mask.empty() ? nullptr : &settings.box.trusted_mask;
+    // The fit's valid-pixel test has to match the predicate MeasIntegrator
+    // counts in ``n_masked`` -- DEFPIX-untrusted *and* raw < 0 -- not just
+    // raw < 0. A DEFPIX-untrusted pixel can hold a perfectly ordinary
+    // non-negative count, so testing only the sign lets it into the fit as
+    // real data. It is invisible while MeasurementBox omits every box with a
+    // masked peak pixel, and a live bug the moment that guard is relaxed.
+    const auto* dmask = settings.box.defpix_mask ? settings.box.defpix_mask.get() : nullptr;
+    const int mask_w = settings.box.trusted_width;
+    const auto defpix_ok = [&](int c, int r) {
+        if (dmask == nullptr || mask_w <= 0) {
+            return true;
+        }
+        if (c < 0 || r < 0 || c >= mask_w) {
+            return true;  // out of the mask's reach; pixel_at() guards bounds
+        }
+        const std::size_t k =
+            static_cast<std::size_t>(r) * static_cast<std::size_t>(mask_w) +
+            static_cast<std::size_t>(c);
+        return k >= dmask->size() || (*dmask)[k] != 0;
+    };
     const auto background = [&](int i) {
         std::vector<int> nc;
         std::vector<int> nr;
@@ -668,7 +688,7 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
                 // Background plane under the peak (for Poisson σ model).
                 bg_under += b;
                 ++n_peak;
-                if (raw < 0) {
+                if (raw < 0 || !defpix_ok(c0 + dc, r0 + dr)) {
                     continue;
                 }
                 const double Pk = P[static_cast<std::size_t>((dr + peak_half) * side + (dc + peak_half))];

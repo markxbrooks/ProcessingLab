@@ -1111,6 +1111,40 @@ void ControlSession::apply_keyword(
         }
         return;
     }
+    if (key == "GAPFIT") {
+        // Keep a peak box clipped by a module gap (or any DEFPIX-masked
+        // pixel) and measure it with the profile column, which fits over the
+        // valid pixels and rescales by the whole profile's volume. Summation
+        // cannot measure such a box and is not used for those slices.
+        //
+        // OFF (default) is the MOSFLM-strict cull: one masked peak pixel
+        // omits the slice. On thaumatin that is 9.1% of predicted slices,
+        // all of them on the Eiger module-gap bands.
+        if (args.empty()) {
+            throw std::invalid_argument(
+                "CONTROL GAPFIT needs ON [fraction] or OFF"
+            );
+        }
+        const std::string u = upper(args[0]);
+        if (u == "OFF" || u == "NO" || u == "FALSE" || u == "0") {
+            state_.min_valid_peak_frac = 1.0;
+            return;
+        }
+        if (u != "ON" && u != "YES" && u != "TRUE" && u != "1") {
+            throw std::invalid_argument("CONTROL GAPFIT needs ON or OFF");
+        }
+        double frac = 0.5;
+        if (args.size() > 1) {
+            frac = require_double(args[1], "GAPFIT fraction");
+            if (!(frac > 0.0) || frac > 1.0) {
+                throw std::invalid_argument(
+                    "CONTROL GAPFIT fraction must be in (0, 1]"
+                );
+            }
+        }
+        state_.min_valid_peak_frac = frac;
+        return;
+    }
     if (key == "WIDEN_EWALD" || key == "WIDENEWALD") {
         if (args.empty()) {
             state_.widen_ewald_with_mosaic = true;
@@ -2959,6 +2993,7 @@ diffraction::ProcessRequest ControlSession::make_process_request(
             measurement.half_box_map = state_.half_box_map;
         }
     }
+    measurement.min_valid_peak_frac = state_.min_valid_peak_frac;
     // Eiger: modest rim (4); oversized rims dilute SNR without helping CC.
     measurement.bg_rim_px = (px_mm > 0.0 && px_mm <= 0.08) ? 4 : 3;
     measurement.bg_reject_nsigma = 3.0;

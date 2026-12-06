@@ -1,0 +1,277 @@
+# PL vs XDS, paired run: where the observations went (2026-12-06)
+
+A second reading of the same paired run as
+[`PL_XDS_IMPROVEMENT_20261206.md`](PL_XDS_IMPROVEMENT_20261206.md), which
+should be read first for the metric table and the standing rules. That
+document's **Priority 1** asks for the `process_omits.csv` reason-1
+classification before any lever is chosen. This document performs that
+classification, and it changes the answer: the omit class is not a quality
+guard worth tuning, it is **Eiger module gaps**, and PL's profile fitter is
+already able to measure almost all of them. Nothing here contradicts the
+other plan's Priority 0 — an unscaled CORRECT table must not be compared
+with a scaled one — it only reorders what comes after it.
+
+Logs read: `xds/INTEGRATE.LP`, `xds/CORRECT.LP`, `xds/GXPARM.XDS`, and
+`xds/processing_20261206_065224/{process.log, process.md, process.json,
+mosaic_trace.csv, process_omits.csv, GXPARM.XDS}`.
+
+## 1. Geometry is not the deficit, and an apparent 32-pixel disagreement is not real
+
+`GXPARM.XDS` from the two programs appears to disagree on the beam centre by
+32 px. It does not. XDS puts the beam tilt in the incident-beam vector and
+reports `ORGX/ORGY` as the detector origin; PL holds the beam on *z* and
+moves the beam centre. Propagating XDS's beam vector to the detector:
+
+| | px |
+| --- | --- |
+| XDS detector origin (`ORGX/ORGY`) | 2193.72, 2281.35 |
+| XDS beam strike point | 2215.91, 2306.81 |
+| PL refined beam | 2214.94, 2305.70 |
+| `XDS.INP` input beam | 2214.82, 2306.10 |
+
+**The two agree to 1.47 px (0.110 mm).** Distance agrees to 0.065 mm and the
+cell to 0.04% in *c*. Geometry is not where the 3.6% observation deficit
+comes from, and any lever aimed at it is misdirected.
+
+One genuine difference is worth a question rather than a change. The refined
+rotation axes differ by **0.518°** — XDS 0.516° off `(1,0,0)`, PL 0.126°.
+But `INTEGRATE.LP` prints `LAB COORDINATES OF ROTATION AXIS 1.000000
+0.000000 0.000000` in **every one of its 72 blocks**: XDS holds the axis at
+the nominal value for the whole of integration and only refines it in
+CORRECT, where it no longer affects a prediction. PL refines the spindle
+axis *during* integration (`AXIS 1.52/-1.58 mrad` in the last block).
+Whether that is an advantage or an unconstrained direction absorbing
+something else is untested, and §4 item 5 proposes the test.
+
+## 2. The observation deficit is module gaps, quantified
+
+XDS saved **1,504,824** reflections; PL integrated **1,452,881** — a deficit
+of **51,943 (3.58%)**. PL's own ledger attributes essentially all omission
+to one class:
+
+```
+  11516441 PREDICTIONS (all frames, concatenated)
+   1047892 OMITTED
+   1043697   !ok / failed box       <- 99.6% of omits, 9.06% of all slices
+      2383   overlap (all slices)
+      1812   sweep-edge partial
+```
+
+Binning the 1,043,697 reason-1 events by detector position resolves them
+into bands, not a diffuse background:
+
+- **3 bands in *x*** at 1024–1040, 2064–2080, 3104–3120 px (15.4% of omits)
+- **7 bands in *y*** at ~508, 1056, 1608, 2160, 2708, 3256, 3808 px (77.9%)
+- only **0.3%** lie within 30 px of a detector edge
+
+At 1-pixel resolution each *y* band is a **flat-topped rectangle exactly 45
+px wide with sharp edges** (e.g. 1058–1102: 27 omits at y = 1057, 1758 at
+1058, ~3200 across the plateau, 1518 at 1102, 72 at 1103). These are the
+Eiger 16M inter-module gaps. The width is arithmetic, not coincidence:
+
+```
+rejection zone = gap + 2 x peak_half = 37 + 2 x 4 = 45 px
+```
+
+which matches the measured band and PL's own
+`peak ±(2σ̄ + 1) = 9x9` box. DEFPIX masks **7.05%** of the trusted area
+(1,275,848 of 18,087,401 px), and `MEASUREMENT BOX` reports σ ≈ 0.70 px, so
+a spot's signal occupies a few pixels inside a 81-pixel box: a box clipped
+by a gap still holds most of the spot.
+
+Because a reflection's detector position barely moves over its ~7.2 slices,
+a reflection near a gap loses **all** its slices rather than some. The cost
+is therefore multiplicity (21.7 against XDS's 22.4), not completeness
+(~100% to 1.49 Å), and it falls where PL already trails: **62.2% of omitted
+slices are beyond 2.0 Å and 85.4% beyond 2.74 Å.**
+
+| radius (px) | d (Å) | omitted slices | share |
+| ---: | --- | ---: | ---: |
+| 0–500 | 5.29–∞ | 24,233 | 2.3% |
+| 500–1000 | 2.74–5.29 | 127,528 | 12.2% |
+| 1000–1500 | 1.93–2.74 | 276,642 | 26.4% |
+| 1500–2000 | 1.55–1.93 | 395,714 | 37.8% |
+| 2000–2500 | 1.33–1.55 | 196,622 | 18.8% |
+| 2500–3250 | 1.15–1.33 | 25,341 | 2.4% |
+
+(Radial bins count all 1,046,080 ledger rows; reason 1 is 99.8% of them.)
+
+## 3. The profile fitter can already measure these boxes
+
+The guard is [`MeasurementBox.cpp:1253`](../processing-lab/src/diffraction/MeasurementBox.cpp#L1253):
+
+```cpp
+if (n_peak == 0 || r.n_masked > 0) {
+    r.ok = false;      // one masked peak pixel rejects the whole slice
+```
+
+and `!r.ok` omits the slice at
+[`ProcessPipeline.cpp:568`](../processing-lab/src/diffraction/ProcessPipeline.cpp#L568)
+before any profile fit runs. But the profile fit, at
+[`StandardProfile.cpp:671`](../processing-lab/src/diffraction/StandardProfile.cpp#L671),
+is **already written for exactly this case**:
+
+```cpp
+if (raw < 0) { continue; }           // skip invalid pixels
+...
+pr4_valid += Pk * Pk;
+...
+const double iprf = numer * pr3 / pr4_valid;   // pr3 = ΣP over the WHOLE box
+```
+
+Fitting over the valid pixels and rescaling by `pr3 / pr4_valid` is the
+mask-correct estimator: it recovers the full intensity from a partial box
+for any mask, with no reconstruction, which is the whole reason profile
+fitting exists. The code comment says as much — it was written so saturated
+spots could be recovered from their unsaturated wings.
+
+**So PL rejects, unmeasured, a million slices that one of its two
+integrators could measure correctly.** Summation cannot (it needs every
+pixel), and that is why Stage 3 lever A lost: relaxing the guard to
+`n_peak == 0` let *summation* integrate clipped boxes, and the recorded
+result was merged R-meas 0.154 against 0.149 and Rfree worse by 0.0008
+(2.3σ). The comment at `MeasurementBox.cpp:1243` records that correctly.
+**The untested lever is different**: keep the slice, mark summation invalid,
+and take the profile value only.
+
+How much is recoverable follows from the same arithmetic. For a 9×9 box and
+a 37-px gap, by the centre's distance from the gap edge:
+
+| valid rows of 9 | px of the 45-px zone | slices | ≈ reflections | obs gain |
+| --- | ---: | ---: | ---: | ---: |
+| ≥ 1 (≥ 11%) | 16 | 371,092 | 51,469 | **+3.54%** |
+| ≥ 3 (≥ 33%) | 12 | 278,319 | 38,602 | +2.66% |
+| ≥ 5 (≥ 56%) | 8 | 185,546 | 25,735 | +1.77% |
+| ≥ 7 (≥ 78%) | 4 | 92,773 | 12,867 | +0.89% |
+
+The ≥ 1 row figure, **51,469 reflections, accounts for the 51,943-reflection
+deficit to XDS to within 1%.** That agreement assumes recovered slices
+assemble into reflections at the run's mean 7.21 slices each, so treat it as
+the right order of magnitude rather than a prediction; but it says the whole
+deficit has one cause and that cause is addressable.
+
+A fit with 1 valid row of 9 is not trustworthy — it is background-dominated
+and poorly conditioned. The useful range is the ≥ 33% to ≥ 56% rows,
+**+1.8% to +2.7% observations**, which is why the lever needs a threshold
+and a scan rather than a switch.
+
+### 3.1 A prerequisite bug
+
+`n_masked` counts two things —
+`defpix_mask == 0` (DEFPIX-untrusted) and `raw < 0` (hardware gap or bad
+pixel) — but the profile fit skips only `raw < 0`. It never consults
+`defpix_mask`. Today that is harmless, because any box containing either
+kind is rejected upstream. The moment the guard is relaxed it is a live bug:
+DEFPIX-untrusted pixels with a non-negative value would enter the fit as
+real data. **The fit's valid-pixel test must be widened to the same
+predicate `n_masked` uses, before the guard is touched.** This is the one
+change in this plan that is a defect fix rather than an experiment.
+
+## 4. Ranked plan
+
+Standing rules from the other document hold: **one lever per 2400-frame
+run**, stored `I` stays summation, and no comparison of an unscaled CORRECT
+table against a scaled one (its Priority 0 comes first). Judge every lever
+by **paired four-set Rfree** via `dimple_sweep.sh` + `paired_rfree.py`,
+merged with `RESOLUTION HIGH <dmin>` and **no low cut**. Do not judge by
+outer CC½ or ΣIPR/ΣI: both are retired gates, having contradicted paired
+refinement four stages running (`COMPARISON_PLAN.md` §2.6 items 8 and 17).
+
+| # | Lever | Evidence | Gate |
+| --- | --- | --- | --- |
+| **1** | Widen the profile fit's valid-pixel test to DEFPIX (§3.1) | correctness prerequisite | bit-identical output today; unit test with a DEFPIX-masked, non-negative pixel |
+| **2** | Measure gap-clipped slices with the profile column only, threshold on valid-pixel fraction | §2, §3: 1.04 M slices, +1.8–2.7% obs | paired Rfree ≤ `pl_wn` at both cutoffs; obs/XDS ≥ 0.98 to 1.5 Å |
+| **3** | Unfreeze the late mosaicity | applied 0.0660 vs fit 0.0798, **17.3% low**, at frame 2400 | paired Rfree; no NEWALD rise beyond the other plan's 1.15× gate |
+| **4** | Radius-dependent positional residual | 0.32 / 0.48 / 0.71 / **0.98** px by radius; XDS 0.45–0.51 overall | outer-bin rms ≤ 0.7 px with no inner regression |
+| **5** | Hold the spindle axis fixed during integration, as XDS does | §1: XDS refines it only in CORRECT | paired Rfree; one run, axis frozen at `(1,0,0)` |
+| **6** | Parallelise INTEGRATE | 2289 s against XDS's 223 s wall (887 s CPU, ~4.2 threads) | bit-identical output; wall time ≤ 700 s |
+
+### Lever 2, concretely
+
+Return a third state from the box rather than a boolean: *measurable by
+profile only*. Give `MeasObservation` the valid-pixel count it already
+computes, let the slice through when the valid fraction clears a threshold,
+and have `ProcessPipeline` take `profile_intensity` and suppress the
+summation column for those slices (the `FLAG` bit for "summation invalid"
+is the natural carrier). The threshold is the lever: scan 0.33, 0.50, 0.67
+on 300 frames, then run the winner over 2400.
+
+The risk to watch is not the fit but the **background plane**, which is
+estimated from the rim: a box clipped by a gap has a one-sided rim, so
+`fit_background_plane` sees an asymmetric sample and its gradient term can
+run away. Record `bg_rms` for recovered slices separately and compare with
+the unclipped population; if it is inflated, constrain the plane to a
+constant for clipped boxes before abandoning the lever.
+
+### Lever 4, and what it is not
+
+The radial trend is in PL's own last block:
+
+```
+r 0–700     n=2006  rms=0.32
+r 700–1400  n=8599  rms=0.48
+r 1400–1900 n=2419  rms=0.71
+r 1900–9999 n=57    rms=0.98
+```
+
+PL is *better* than XDS at the centre (0.32 against ~0.45–0.51 overall) and
+twice as bad at the edge. An early spot-range cycle shows the same thing
+raw: `r 1900–9999 (-3.13,0.89) n=6 rms=9.19` — a systematic 3.13 px radial
+offset, not scatter. That is the Stage 5 parallax premise, independently
+confirmed on this run; it is a detector-model term (thickness, obliquity),
+not a refinement weight, and widening the refinement will only smear it.
+
+### Not in this plan
+
+- **The post-sweep global cell refine is rejected, and that is correct
+  behaviour, not a bug to chase here.** `POSITIONAL REFINE (post-sweep
+  cell, frames 1-2400): n=37837/37837 rms0=8.096 px (not applied: residual
+  4.920182 px exceeds the acceptance limit 1.500000 px)`. A single model
+  over 2400 frames fits at 8.1 px where per-block models fit at 0.55 px, so
+  the geometry genuinely drifts and the gate is doing its job. It belongs to
+  the `fix/sweep-refinement-residual-gate` branch already open on it, and
+  stacking it here would break the one-lever rule.
+- Live scan-varying orientation refine; switching stored `I` to profile;
+  re-opening the inverted cusp cull. Unchanged non-goals.
+
+## 5. Reproducing the diagnosis
+
+```bash
+S=~/Downloads/thaumatin_9_1-processinglab/session_20261204_headtohead
+PL=$S/xds/processing_20261206_065224
+
+# omit classification: bands in x and y, 1-px profile across one gap
+python3 -I - "$PL/process_omits.csv" <<'PY'
+import csv, collections, sys
+ys = collections.Counter()
+with open(sys.argv[1]) as f:
+    for r in csv.DictReader(f):
+        if r['reason'] == '1':
+            ys[int(float(r['ydet']))] += 1
+for y in range(1050, 1110):          # one module gap: flat 1058-1102
+    print(y, ys[y])
+PY
+
+# the two geometries, reconciled (see section 1)
+grep -a "LAB COORDINATES OF ROTATION AXIS" $S/xds/INTEGRATE.LP | sort -u
+grep -a -c "PROCESSING OF IMAGES" $S/xds/INTEGRATE.LP     # 72 blocks
+
+# the guard and the fit that could replace it
+sed -n '1243,1258p' processing-lab/src/diffraction/MeasurementBox.cpp
+sed -n '655,692p'  processing-lab/src/diffraction/StandardProfile.cpp
+```
+
+## 6. What would make this plan wrong
+
+Stated so it can be falsified rather than argued:
+
+1. If recovered slices arrive with inflated `bg_rms` and no Rfree gain, the
+   clipped-rim background is the binding constraint, not the guard, and
+   lever 2 should become "constrain the background plane for clipped boxes".
+2. If lever 2 raises observations by ~2% and paired Rfree is flat, then the
+   gap observations carry no information Aimless was not already recovering
+   from multiplicity, and the 3.58% deficit is cosmetic. That is a real
+   possible outcome: the deficit is a *count*, and no count has yet been
+   shown to move Rfree.
+3. If freezing the spindle axis (lever 5) changes nothing, PL's 0.126° tilt
+   is harmless and the §1 difference closes as a convention note.

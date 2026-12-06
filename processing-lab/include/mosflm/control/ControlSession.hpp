@@ -268,6 +268,10 @@ struct ControlState {
     double phi_offset_deg{0.0};
     /// If >= 0, overrides MEAS/profile peak half-width (CONTROL ``PEAKHALF``).
     int peak_half_px{-1};
+    /// GAPFIT: smallest unmasked fraction of the peak box for a module-gap
+    /// clipped slice to be kept and measured by the profile column alone.
+    /// 1.0 (default) is the historical MOSFLM-strict cull.
+    double min_valid_peak_frac{1.0};
     /// Peak half-width (px) measured from the strong spots at the start of
     /// PROCESS (MOSFLM/XDS-style); used when PEAKHALF is not set. 0 = none.
     int spot_peak_half_px{0};

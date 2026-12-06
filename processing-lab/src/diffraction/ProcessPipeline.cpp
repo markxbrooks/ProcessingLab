@@ -639,7 +639,26 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         // unless ``intensity_from_profile`` (CONTROL ``INTENSITY PROFILE``).
         row.intensity = static_cast<float>(r.intensity);
         row.sigma = static_cast<float>(r.sigma);
-        if (po != nullptr) {
+        // A box clipped by a module gap has no usable summation -- part of
+        // the sum is simply missing -- but the profile fit measured it from
+        // the pixels that survived. Take the profile for both columns, so
+        // nothing downstream has to know the slice was clipped, and omit the
+        // slice if the fit it depends on did not succeed.
+        const bool summation_invalid =
+            i < out.meas_observations.size() &&
+            out.meas_observations[i].summation_invalid;
+        if (summation_invalid) {
+            if (po == nullptr || !po->profile_ok) {
+                ++out.n_omitted;
+                ++out.n_omit_not_ok;
+                record_omit(pm, 1);
+                continue;
+            }
+            row.intensity = static_cast<float>(po->profile_intensity);
+            row.sigma = static_cast<float>(po->profile_sigma);
+            row.ipr = row.intensity;
+            row.sigipr = row.sigma;
+        } else if (po != nullptr) {
             const bool use_prf =
                 request.intensity_from_profile && po->profile_ok;
             row.intensity = static_cast<float>(

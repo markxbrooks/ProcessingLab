@@ -9,7 +9,9 @@ floor; Rfree mean 0.1797 / 0.1951). Stage 3 partial: `!ok` mask policy
 misses mostly unpredicted). Scan-varying mosaicity: Lever A (unfreeze)
 failed R-meas gate; Lever B (block-local EMA schedule for prediction,
 freeze kept) is in tree — Rfree/R-meas headline-neutral vs `pl_s3ok`
-(§2.5b). Stage 4 next for the 1.30 Å Rfree/CC½ gap.
+(§2.5b). Stage 4 next for the 1.30 Å Rfree/CC½ gap. Dec 6 paired
+XDS/`run --xds-inp` logs and ranked next levers:
+`doc/PL_XDS_IMPROVEMENT_20261206.md`.
 **Review:** `doc/critique_phase3_phase4.md` — independent review of the
 Phase 3/4 tranche (build/test state, two blocking defects, measured before/after)
 **Reference dataset:** thaumatin, Eiger 16M, 2400 × 0.15°, λ = 0.9795 Å, 200 mm

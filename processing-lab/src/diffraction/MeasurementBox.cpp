@@ -1240,6 +1240,7 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
             }
         }
         r.npix_peak = n_peak;
+        r.n_valid_peak = n_peak;
         // MOSFLM-strict: a masked peak pixel (module gap / DEFPIX / bad
         // pixel) rejects the whole spot. Relaxing this to ``n_peak == 0``
         // was Stage 3 lever A, taken when it was the largest omit class and
@@ -1250,11 +1251,25 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
         // 0.052 against 0.050, outer 0.865 against 0.854, and Rfree worse by
         // 0.0008 (2.3σ) at 1.50 Å, paired on four free sets. It bought only
         // observation count. See COMPARISON_PLAN Stage 3 item 9.
-        if (n_peak == 0 || r.n_masked > 0) {
+        //
+        // Lever A was the wrong relaxation, not the wrong question. It let
+        // *summation* integrate a clipped box, which is simply a missing
+        // piece of the sum; the profile fit has no such problem, because it
+        // estimates the amplitude from the valid pixels and multiplies by
+        // the whole profile's volume. So the box is kept when enough of it
+        // survives, and marked unusable for summation only.
+        const int n_box = n_peak + r.n_masked + r.n_overload;
+        const double valid_frac =
+            n_box > 0 ? static_cast<double>(n_peak) / static_cast<double>(n_box)
+                      : 0.0;
+        const bool clipped = r.n_masked > 0;
+        if (n_peak == 0 ||
+            (clipped && !(valid_frac >= box.min_valid_peak_frac))) {
             r.ok = false;
             out.push_back(r);
             continue;
         }
+        r.summation_invalid = clipped;
 
         if (!bg.ok) {
             bg_under_peak = 0.0;
