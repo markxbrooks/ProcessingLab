@@ -339,10 +339,10 @@ sweep against 1.01× for its own summation (§4's note, and `COMPARISON_PLAN`
 exactly that error. It also explains why the *strictest* threshold won:
 less extrapolation.
 
-**Indicated next lever**, on this evidence: admit a clipped slice only below
-an I/σ ceiling, where profile fitting genuinely beats summation. The decile
-crossover sits around ⟨I⟩ ≈ 7–11. That is a separate lever and a separate
-run; it must not be stacked on the one being measured.
+**§7.5 overturns this: the strong-end penalty is a low-multiplicity
+artefact and does not survive the full sweep.** The reasoning above is
+sound for 300 frames and wrong as a conclusion about the lever. Read §7.2
+only as the 300-frame observation; §7.5 is the result.
 
 ### 7.3 Full sweep
 
@@ -379,3 +379,67 @@ therefore being run again from one binary.
   taking both binaries, both sweeps and all scratch logs. Only committed
   code and the staged `session_20261204_headtohead` tree survived. Numbers
   worth keeping belong in this file, which is why §7 exists.
+
+### 7.5 Verdict: GAPFIT is a small, consistent gain with no measured cost
+
+Both sweeps from one binary, merged at matched limits, refined on four free
+sets.
+
+Two controls first, because they decide whether anything below can be
+trusted:
+
+- **`pl_gapoff` reproduces `pl_wn_cmb` exactly** — 0.1900 / 0.1862 / 0.1898
+  / 0.1859, **+0.0000 in every set, 0.0σ** — and its integration counters
+  are byte-identical to `pl_wn`'s and `pl_fw`'s (11,290,945 predictions,
+  1,452,810 integrated). So neither `1e577e6` nor `c97b58d` perturbed this
+  path, the same-binary baseline was prudent but did not bind, and the
+  chain is sound.
+- **The low-limit mismatch is immaterial.** `pl_gap` merged at its own
+  75.16 Å and `pl_gapm` forced toward the baseline's range give **identical
+  Rfree in all four sets at both cutoffs**. The 18 extra unique reflections
+  change nothing.
+
+| | baseline | GAPFIT 0.67 | Δ | σ |
+| --- | ---: | ---: | ---: | ---: |
+| 1.30 Å | 0.1880 | **0.1877** | −0.0003 | 1.3 |
+| 1.50 Å | 0.1765 | **0.1763** | −0.0002 | 1.6 |
+| native-sum 1.30 Å | 0.1931 | 0.1931 | −0.0000 | 0.1 |
+
+Better in 3 of 4 sets at both cutoffs. The `native-sum` control is flat, so
+GAPFIT acts only through the profile column, as the width and flux-weight
+levers did.
+
+Everything else moves the same way:
+
+| | baseline | GAPFIT 0.67 |
+| --- | ---: | ---: |
+| observations | 1,388,096 | **1,411,831** (+1.71%) |
+| multiplicity | 21.7 | **22.1** (DIALS 22.4) |
+| outer CC½ | 0.418 | **0.439** |
+| outer R-meas | 1.571 | **1.554** |
+| R-meas, I/σ overall | 0.168, 12.5 | 0.168, 12.5 |
+| IPR R-meas vs DIALS | — | **better or equal at all ten deciles** |
+
+**The 300-frame strong-end penalty does not survive.** On the full sweep
+every IPR decile improves, the top one included (2.226 → 2.215). At 300
+frames multiplicity is ~5 and a recovered slice is a large share of its
+group, so its extrapolation error shows; at 2400 frames multiplicity is ~22
+and recovered slices are 1.7% of observations averaged against twenty
+others. The penalty was real at low multiplicity and is not a property of
+the lever. The I/σ-ceiling lever §7.2 proposed is therefore **not**
+motivated — there is no strong-end cost left to remove.
+
+**Where that leaves it.** Every independent measure agrees in sign and
+nothing measured gets worse, but the Rfree evidence on its own is
+**1.3–1.6σ**, under the ~2σ bar the width-invariant profile cleared when it
+shipped. This is the opposite situation from flux weighting, which improved
+every proxy and lost Rfree by 6.0σ and 19.0σ: here the proxies and the
+refinement point the same way, the question is only size.
+
+The cheap way to settle it is **a second dataset, not another thaumatin
+lever** — insulin or 76c1b, GAPFIT off against 0.67, same protocol. A
+replicate of the same sign at this effect size is worth more than any
+further thaumatin variant, and the Eiger module-gap geometry that motivates
+the lever is detector-specific, so a Pilatus set tests whether the lever
+generalises at all. Until then `GAPFIT` stays a keyword, **default OFF**,
+with §2–§3's diagnosis and this verdict as the record for turning it on.
