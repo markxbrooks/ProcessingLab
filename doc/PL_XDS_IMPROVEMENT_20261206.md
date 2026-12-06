@@ -70,7 +70,7 @@ re-opening the inverted cusp; no forced error-model `b`; aperture floor
 | --- | --- | --- | --- |
 | **0** | Enable SCALE+OUTLIER on the XDS-import `run` path (or always merge with Aimless `native-sum`) | This CORRECT is unscaled; XDS Rmeas includes decay/modulation/absorption | Aimless Rmeas / four-set Rfree within Stage-0 noise of prior best PL (`pl_noa` / Stage-4 cmb) vs this XDS |
 | **1** | SCALE before OUTLIER on `run` (**gated PASS** on `processing_20261206_105930`) | Unscaled FLAG=4 was 3.4%; scaled product 0.31% ≈ pl_noa; Rfree matches pl_noa | FLAG≈pl_noa; obs/pl_noa≈1; no Rfree regression — **done** |
-| **2** | Cut NEWALD ~30% over-prediction (`2.5σ+osc` next) | Gated product still PL med 4754 vs XDS 3640 (1.31×) | Median NEWALD ≤1.15× XDS; no Rfree/obs regression vs `pl_xdsrun_scale` |
+| **2** | Cut NEWALD (`2.5σ+osc`) — **gated PASS** on `processing_20261206_133738` | Was 1.31× XDS; now **1.15×**; omits −12%; Rfree flat vs scale | Median NEWALD ≤1.15× XDS; no Rfree/obs regression — **done** |
 | **3** | Weak-shell profile / σ follow-through | XDS holds 1.31 Å better under scaled CORRECT; Stage 4 work exists but this run is summation+unscaled | Four-set Rfree at 1.30 Å ≤ this XDS; outer CC½ not worse than Stage-4 best |
 | **4** | Detector edge / `detector_margin_px` beyond 1.5 Å | Completeness falls past 1.5 Å; plan already notes ~2% area cost from 24 px margin | Obs/completeness beyond 1.5 Å closer to XDS; no inner-shell regression |
 
@@ -228,15 +228,26 @@ Already tried and retired: ±4σ+osc skirts (preds 11 M→14 M, integrated
 flat; extras all `!ok`). Reach today is `3σ + osc` in
 `ReflectionPredictor.cpp`.
 
-#### Shortlist for the *next* full run (diagnosis only — no code this pass)
+#### Lever + gate (measured 2026-12-06)
 
-**One lever:** tighten φ prediction reach from `3.0 * sigma + osc` to
-`2.5 * sigma + osc` (keep mosaicity schedule / WIDEN_EWALD alone). Gate:
-median NEWALD ≤1.15× XDS; first-25 block no jump vs this baseline; no
-Rfree / obs regression vs `pl_xdsrun_scale` / `pl_noa`. If reach alone
-undershoots, next candidates are mosaic-φ-width from the EMA schedule or a
-modest `mosaic_ewald_scale` trial — still one at a time. Do **not** enable
-`GAPFIT` in the same run.
+**Change:** `ReflectionPredictor.cpp` φ reach `3.0*sigma+osc` →
+`2.5*sigma+osc` (AUTOSIGMA `phi_begin/end` still ±3σ_M). Product:
+`$S/xds/processing_20261206_133738/` (tag **pl_xdsrun_reach25**). Notes:
+`$S/notes/pl_xdsrun_reach25/`.
+
+| | median NEWALD | /XDS | omits (!ok) | Rmeas r150 | Rfree r150 | Rfree r130 | obs/scale |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **reach25** | **4188** | **1.151** | **914k** | **0.149** | **0.1792** | **0.1928** | **0.9997** |
+| scale (3σ) | 4754 | 1.306 | 1044k | 0.150 | 0.1792 | 0.1930 | — |
+| XDS | 3640 | 1 | — | ~0.131 | 0.1919 | 0.2023 | — |
+
+Early 1–25 NEWALD 4368 (was 4934; XDS 3824) — no jump. Obs vs pl_noa
+0.9997; Rfree identical to scale at r150, −0.0002 at r130.
+
+**Verdict: PASS** (NEWALD on the 1.15× wire; quality flat). Residual ~0.15×
+NEWALD and ~0.9 M `!ok` remain; next sequence item is Priority 3 (weak
+shells / merge profile), not further reach cuts unless a later run needs
+them. `GAPFIT` still deferred.
 
 ### Priority 3 — weak shells
 
@@ -262,23 +273,21 @@ Only after 1–3. Margin and high-angle completeness are secondary to
 
 ```bash
 S=~/Downloads/thaumatin_9_1-processinglab/session_20261204_headtohead
-PL=$S/xds/processing_20261206_105930   # gated SCALE product
+PL=$S/xds/processing_20261206_133738   # gated 2.5σ reach product
 T=processing-lab/tools/headtohead
 
-$T/merge.sh $S pl_xdsrun_scale r150 "HKLIN $PL/correct.mtz" native-sum 1.50 19.7
-$T/merge.sh $S pl_xdsrun_scale r130 "HKLIN $PL/correct.mtz" native-sum 1.30 19.7
-$T/dimple_sweep.sh $S pl_xdsrun_scale r150
-$T/dimple_sweep.sh $S pl_xdsrun_scale r130
+$T/merge.sh $S pl_xdsrun_reach25 r150 "HKLIN $PL/correct.mtz" native-sum 1.50 19.7
+$T/merge.sh $S pl_xdsrun_reach25 r130 "HKLIN $PL/correct.mtz" native-sum 1.30 19.7
+$T/dimple_sweep.sh $S pl_xdsrun_reach25 r150
+$T/dimple_sweep.sh $S pl_xdsrun_reach25 r130
 /Applications/ccp4-9/bin/ccp4-python $T/collect_rfree_noise.py $S \
-  --names pl_xdsrun_scale xds pl_noa --tags r150 r130
-/Applications/ccp4-9/bin/ccp4-python $T/obs_ratio.py \
-  $PL/correct.mtz $S/xds/XDS_ASCII.HKL $S/pl_noa/correct.mtz \
-  --names pl_xdsrun_scale xds pl_noa
+  --names pl_xdsrun_reach25 pl_xdsrun_scale pl_noa xds --tags r150 r130
 ```
 
-**Priority 0–1 done** (SCALE gated on `processing_20261206_105930`). Notes in
-`$S/notes/pl_xdsrun_scale/`. Next: implement Priority 2 reach `2.5σ+osc` as
-the sole lever on one full run; `GAPFIT` only after NEWALD.
+**Priority 0–2 done.** Best product: `processing_20261206_133738`
+(`pl_xdsrun_reach25`). Notes in `$S/notes/pl_xdsrun_reach25/`. Next:
+Priority 3 (weak-shell / merge profile follow-through at 1.30 Å); `GAPFIT`
+only if a later obs/gap diagnosis warrants it.
 
 Plot mosaicity anytime with
 `tools/headtohead/plot_mosaic_trace.py --pl-csv $PL/mosaic_trace.csv --xds-lp $S/xds/INTEGRATE.LP`.
