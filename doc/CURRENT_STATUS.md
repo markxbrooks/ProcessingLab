@@ -30,8 +30,7 @@ Phase 3/4 tranche (build/test state, two blocking defects, measured before/after
 
 ProcessingLab is a credible, well-structured spot-finding, indexing and
 integration engine. ~33 kLOC of C++20 across `processing-lab/src`, 80 test
-files / 89 registered CTest cases (88 pass; `insulin_isi` is a known
-failure), real provenance tracking, and a working
+files / 89 registered CTest cases (**89/89**), real provenance tracking, and a working
 XDS/Xia2/MOSFLM interoperability layer. Indexing is in good shape: the
 reference sweep indexes to tP with the correct cell, and block-level geometry
 refinement reaches 0.45–0.5 px positional RMS, which is as good as XDS's
@@ -56,11 +55,12 @@ grow with dose while XDS's grows 57%.
 **Reviewed 2026-12-04 — qualifications on the above**
 (`doc/critique_phase3_phase4.md`):
 
-1. **`insulin_isi` is a known failure.** The 0.3 gate is restored; median I
-   vs the F77 oracle is ~5× too small (`med_ratio` ~0.19 with `apply_lp`
-   off, ~0.075 with 1/(L·P)). The LP fix stands. `run_modes` emits the
-   AUTOSIGMA-refined mosaicity when the previous run stored one, the 0.05°
-   seed otherwise (a 1-frame insulin run typically never refines it).
+1. **`insulin_isi` passes again.** The ~5× I deficit vs F77 was a too-small
+   MEAS peak box (SEPARATION → 7×7; spot wings in the bg plane), not LP
+   polarity. `ProcessPipeline::run` now sizes the peak from `SpotExtent`
+   when `peak_half` is unset (insulin → ~13×13; `med_ratio` ~0.35).
+   `run_modes` emits the AUTOSIGMA-refined mosaicity when the previous run
+   stored one, the 0.05° seed otherwise.
 2. **Headline on signed-ΣI (XDS convention): 17.5%.** Full 2400 frames
    (`session_20261204_ringmask/03-integrate-full`): **after 17.5%**,
    **before 18.8%**, `nrej` **9,591 (0.68%)**, I/σ **8.18**, CC½ 99.8%,
@@ -959,15 +959,15 @@ DEFPIX inner-shadow (ice-ring obs ratio 0.43–0.50 → **0.92–0.93**; 3.42 Å
 R-meas **5.4%**); radius-stratified Global + spindle axis (1.73 Å
 pred−obs rms 1.29 → **0.79 px**); `max(k_fit, 0)` in profile variance
 (`tinyσ%` < 1% through 1.41 Å; IPR χ² still 7 at 3.42 Å, so stored
-intensity stays summation). Headline **19.3% → 17.5%**. `ctest` **88/89**
-(`insulin_isi` known failure, 0.3 gate, ~5× scale deficit).
+intensity stays summation). Headline **19.3% → 17.5%**. `ctest` **89/89**
+(`insulin_isi` fixed: SpotExtent peak box; see §1).
 
 ### Phase 5 — infrastructure (ongoing, start now)
 
-1. **The suite builds.** `ctest` on this tree is **88/89**. `insulin_isi`
-   is a known failure (0.3 gate, ~5× intensity-scale deficit vs the F77
-   oracle; see §1). `run_modes` emits the stored mosaicity rather than a
-   literal `MOSAIC 0.05`. That 87 of 89 once passed supersedes the earlier
+1. **The suite builds.** `ctest` on this tree is **89/89**. `insulin_isi`
+   passes after SpotExtent peak sizing in `ProcessPipeline` (see §1).
+   `run_modes` emits the stored mosaicity rather than a literal
+   `MOSAIC 0.05`. That 87 of 89 once passed supersedes the earlier
    finding that the suite would not build at all: that was three separate
    environment faults, not a code problem. The Xcode licence had not been
    accepted; then once it was, 7
@@ -1060,9 +1060,9 @@ inflate NEWALD or half-boxes. Phase 5 CI remains non-blocking.
   `bin/ProcessingLab` has been rebuilt from `processing-lab/build` and links
   `libhdf5.320.dylib`; the in-repo and scratch trees produce a byte-identical
   binary.
-- **Test count is `ctest` 88/89 on this tree.** `insulin_isi` is expected
-  to fail (0.3 gate; ~5× scale deficit vs F77). `run_modes` asserts the
-  previous run's stored mosaicity, not a literal `MOSAIC 0.05`.
+- **Test count is `ctest` 89/89 on this tree.** `insulin_isi` passes
+  (SpotExtent peak box; was ~5× low on SEPARATION-only 7×7). `run_modes`
+  asserts the previous run's stored mosaicity, not a literal `MOSAIC 0.05`.
   `positional_refinement` recovers a synthetic 6/−7 mrad spindle axis and
   still covers the Phase 1 residual gate. This replaces the earlier note
   that 7 Fortran-linked tests could not build: the GCC 15.1.0 → 16.2.0

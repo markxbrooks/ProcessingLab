@@ -426,6 +426,50 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
     pred_req.settings = prediction;
     out.predictions = ReflectionPredictor{}.predict(pred_req).reflections;
 
+    // Size the MEAS peak box from the image (MOSFLM raster / CONTROL
+    // SpotExtent) when the caller left peak_half unset. SEPARATION alone
+    // yields ±3 px on CCP4 insulin (~7×7) around ~11–13 px spots; wings
+    // then sit in the background rim and summation I falls ~5× vs F77.
+    MeasurementBoxSettings measurement = request.measurement;
+    if ((request.use_meas || request.use_profile) &&
+        measurement.peak_half_px < 0 &&
+        !(measurement.half_box_map &&
+          !measurement.half_box_map->half_box.empty())) {
+        const double beam_x = request.integration.image_beam_x_mm;
+        const double beam_y = request.integration.image_beam_y_mm;
+        const double px = std::max(request.detector.pixel_size_x_mm, 1e-9);
+        const double py = std::max(request.detector.pixel_size_y_mm, 1e-9);
+        std::vector<std::pair<double, double>> centres;
+        centres.reserve(out.predictions.size());
+        for (const auto& p : out.predictions) {
+            double xdet = 0.0;
+            double ydet = 0.0;
+            cpp_mm_to_mosflm_xdet_yscale(
+                p.x_mm, p.y_mm, beam_x, beam_y, px, py,
+                request.detector.yscale, xdet, ydet
+            );
+            centres.emplace_back(xdet, ydet);
+        }
+        SpotExtentEstimator est;
+        est.set_grid(
+            5, 5, request.image.metadata.width, request.image.metadata.height
+        );
+        est.add(request.image, centres);
+        if (const auto ext = est.result()) {
+            const int half = std::clamp(
+                ext->half_box_max > 0 ? ext->half_box_max : ext->half_box,
+                2, 14
+            );
+            measurement.peak_half_px = half;
+            if (measurement.bg_rim_px < 3) {
+                measurement.bg_rim_px = 3;
+            }
+            if (const auto hb = est.half_box_map()) {
+                measurement.half_box_map = hb;
+            }
+        }
+    }
+
     IntegrationRequest ireq{
         request.image,
         request.detector,
@@ -435,7 +479,7 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
 
     if (request.use_profile) {
         StandardProfileSettings ps = request.profile;
-        ps.box = request.measurement;
+        ps.box = measurement;
         out.profile_observations =
             StandardProfileFitter{}.fit(ireq, ps, &out.profile_learned);
         out.integrated.reserve(out.profile_observations.size());
@@ -452,7 +496,7 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         }
     } else if (request.use_meas) {
         out.meas_observations =
-            MeasIntegrator{}.integrate(ireq, request.measurement);
+            MeasIntegrator{}.integrate(ireq, measurement);
         out.integrated.reserve(out.meas_observations.size());
         for (const auto& m : out.meas_observations) {
             if (m.overlapped) {

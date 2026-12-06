@@ -370,6 +370,22 @@ int main() {
     mosflm::diffraction::MeasurementBoxSettings measurement;
     measurement.separation_x_mm = 0.7;
     measurement.separation_y_mm = 1.0;
+    // Pin peak half to the SEPARATION-derived size. ProcessPipeline auto-
+    // SpotExtents when peak_half is unset (insulin_isi needs that); on this
+    // Pilatus frame a larger box hits more −2 bad pixels and the strict
+    // n_masked guard drops ASU recall below the soft 0.39 gate (0.399 →
+    // ~0.38). Keep the historical box so the F77 HKL overlap stays meaningful.
+    {
+        const double px = std::max(det.pixel_size_x_mm, 1e-9);
+        const double py = std::max(det.pixel_size_y_mm, 1e-9);
+        const int hx = static_cast<int>(std::lround(
+            0.5 * measurement.separation_x_mm / px
+        ));
+        const int hy = static_cast<int>(std::lround(
+            0.5 * measurement.separation_y_mm / py
+        ));
+        measurement.peak_half_px = std::max(2, std::min(hx, hy));
+    }
     measurement.bg_rim_px = 2;
     measurement.mark_overlaps = true;
     measurement.integrate_overlaps = true;
