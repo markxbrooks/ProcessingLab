@@ -3026,16 +3026,22 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     if (state_.profile_width_norm) {
         profile.radial_sigma = state_.radial_sigma;
         profile.width_gamma = state_.profile_width_gamma;
-        if (!state_.radial_sigma && !warned_no_radial_sigma_) {
-            // PEAKHALF (and SPOT-derived box sizing) skip the strong-spot
-            // probe the curve is measured on, and without a curve
-            // width normalisation is silently a no-op. Say so rather than
-            // let a run look like it used it.
+        // Only once the box is pinned, which is what skips the probe. The
+        // probe's own pass gets here before the curve exists -- warning on
+        // that would fire on every ordinary run.
+        const bool probe_skipped =
+            state_.peak_half_px >= 1 || state_.spot_peak_half_px >= 1;
+        if (!state_.radial_sigma && probe_skipped &&
+            !warned_no_radial_sigma_) {
+            // PEAKHALF (and a SPOT-derived box) pin the box and skip the
+            // strong-spot probe the curve is measured on, and without a
+            // curve width normalisation is silently a no-op. Say so rather
+            // than let a run look like it used it.
             warned_no_radial_sigma_ = true;
             std::cout << "  WARNING: PROFILE WIDTHNORM is on but no radial"
-                      << " sigma curve was measured (PEAKHALF pins the box"
-                      << " and skips the probe); profiles are not"
-                      << " width-normalised.\n";
+                      << " sigma curve was measured (the box is pinned, so"
+                      << " the strong-spot probe is skipped); profiles are"
+                      << " not width-normalised.\n";
         }
     }
 
