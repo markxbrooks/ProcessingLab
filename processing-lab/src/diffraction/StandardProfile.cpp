@@ -1,6 +1,7 @@
 #include "mosflm/diffraction/StandardProfile.hpp"
 
 #include "mosflm/diffraction/LpCorrection.hpp"
+#include "mosflm/diffraction/ProfileShoebox.hpp"
 #include "mosflm/geometry/LabFrame.hpp"
 
 #include <algorithm>
@@ -598,17 +599,25 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         const std::vector<double>* psum = &global_sum;
         const std::vector<double>* pw = &global_w;
         std::size_t off = 0;
+        ProfileSource source = ProfileSource::Global;
+        int nlearn = global_nlearn;
         if (global_nlearn < min_fine) {
             psum = &seed_sum;
             pw = &seed_w;
+            source = ProfileSource::Seed;
+            nlearn = global_nlearn;
         } else if (region_nlearn[static_cast<std::size_t>(reg)] >= min_fine) {
             psum = &region_sum;
             pw = &region_w;
             off = static_cast<std::size_t>(reg) * nf;
+            source = ProfileSource::Local;
+            nlearn = region_nlearn[static_cast<std::size_t>(reg)];
         } else if (region_nlearn[static_cast<std::size_t>(ring[ui])] >= min_fine) {
             psum = &region_sum;
             pw = &region_w;
             off = static_cast<std::size_t>(ring[ui]) * nf;
+            source = ProfileSource::Ring;
+            nlearn = region_nlearn[static_cast<std::size_t>(ring[ui])];
         } else {
             // Nearest populated 2θ ring before the global profile.
             //
@@ -640,8 +649,12 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
                 psum = &region_sum;
                 pw = &region_w;
                 off = static_cast<std::size_t>(best) * nf;
+                source = ProfileSource::NearestRing;
+                nlearn = region_nlearn[static_cast<std::size_t>(best)];
             }
         }
+        obs.profile_source = source;
+        obs.profile_nlearn = nlearn;
         const double* rs = psum->data() + off;
         const double* rw = pw->data() + off;
         double pr3 = 0.0;
@@ -701,15 +714,25 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         }
         if (pr4_valid < 1e-18) {
             obs.profile_ok = false;
+            obs.profile_pr3 = pr3;
+            obs.profile_p_valid = p_valid;
+            obs.profile_pr4_valid = pr4_valid;
             out.push_back(obs);
             continue;
         }
+        obs.profile_pr3 = pr3;
+        obs.profile_p_valid = p_valid;
+        obs.profile_pr4_valid = pr4_valid;
         // I = k·ΣP: the volume inside the box of a profile normalised to the
         // whole spot (≈1 unless the box truncates it at this offset).
-        const double iprf = numer * pr3 / pr4_valid;
+        // Full-box pr3 is historical MOSFLM; p_valid was gated on held-out
+        // mate proxy (processing_20261206_212122) and did not improve IPR
+        // vs I (Δ +0.057→+0.062 overall; low-res flat), so not adopted.
+        const double volume = pr3;
+        const double iprf = numer * volume / pr4_valid;
         obs.profile_intensity = iprf;
         // Poisson variance of the weighted LS fit (model pixel b + k·P):
-        //   var(k) = Σ P² (b + k P) / (Σ P²)²,   I = k · ΣP_all
+        //   var(k) = Σ P² (b + k P) / (Σ P²)²,   I = k · ΣP
         // plus the error of the background estimate (mean over n_bg rim
         // pixels) propagated through the fit: δk = −δb · ΣP / ΣP².
         const double bg_mean =
@@ -727,7 +750,7 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         const double dk_db = p_valid / pr4_valid;
         const double var_k_bg =
             dk_db * dk_db * std::fabs(bg_mean) / static_cast<double>(n_bg);
-        double var = pr3 * pr3 * (var_k_peak + var_k_bg);
+        double var = volume * volume * (var_k_peak + var_k_bg);
         // No unit floor: a sparse Eiger slice can have var < 1, and partial
         // slices are summed (≈7 per reflection), so a floor of 1 per slice
         // inflates σ of weak reflections. Keep σ > 0 only.
@@ -763,6 +786,64 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
             std::fabs(obs.summation_intensity - iprf) /
             std::max(std::fabs(iprf), 1.0);
         obs.profile_ok = true;
+        if (settings.shoebox_collector != nullptr) {
+            ProfileShoeboxRecord box;
+            box.h = obs.h;
+            box.k = obs.k;
+            box.l = obs.l;
+            box.batch = settings.shoebox_batch;
+            box.peak_frame = settings.shoebox_batch;
+            box.x_mm = obs.x_mm;
+            box.y_mm = obs.y_mm;
+            box.xobs_px = obs.xobs_px;
+            box.yobs_px = obs.yobs_px;
+            box.col0 = c0;
+            box.row0 = r0;
+            box.side = side;
+            box.I = obs.summation_intensity;
+            box.SIGI = obs.summation_sigma;
+            box.IPR = obs.profile_intensity;
+            box.SIGIPR = obs.profile_sigma;
+            box.source = source;
+            box.nlearn = nlearn;
+            box.gof = obs.profile_gof;
+            box.pkratio = obs.pkratio;
+            box.bg_a = bg.a;
+            box.bg_b = bg.b;
+            box.bg_c = bg.c;
+            box.bg_rms = bg.rms;
+            box.k_fit = k_fit;
+            box.volume = volume;
+            box.n_masked = obs.n_masked;
+            box.n_overload = obs.n_overload;
+            box.profile_ok = true;
+            box.summation_invalid = obs.summation_invalid;
+            if (ui < predictions.size()) {
+                box.fraction = predictions[ui].fraction;
+                box.phi_deg = predictions[ui].phi_calc_deg;
+                if (!std::isfinite(box.phi_deg)) {
+                    box.phi_deg = 0.5 * (predictions[ui].phi_begin_deg +
+                                         predictions[ui].phi_end_deg);
+                }
+            }
+            const std::size_t npix = static_cast<std::size_t>(side * side);
+            box.D.resize(npix);
+            box.mask.resize(npix);
+            box.P.resize(npix);
+            for (int dr = -peak_half; dr <= peak_half; ++dr) {
+                for (int dc = -peak_half; dc <= peak_half; ++dc) {
+                    const std::size_t j = static_cast<std::size_t>(
+                        (dr + peak_half) * side + (dc + peak_half)
+                    );
+                    const std::int32_t raw = pixel_at(image, c0 + dc, r0 + dr);
+                    box.D[j] = static_cast<float>(raw);
+                    box.P[j] = static_cast<float>(P[j]);
+                    const bool ok_px = raw >= 0 && defpix_ok(c0 + dc, r0 + dr);
+                    box.mask[j] = ok_px ? 1 : 0;
+                }
+            }
+            (void)settings.shoebox_collector->try_add(std::move(box));
+        }
         if (settings.prefer_profile &&
             obs.pkratio <= settings.max_pkratio_for_profile) {
             obs.intensity = obs.profile_intensity;

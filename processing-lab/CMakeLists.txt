@@ -264,6 +264,7 @@ set(MOSFLM_GEOMETRY_SOURCES
     src/diffraction/Strategy.cpp
     src/diffraction/DetectorInit.cpp
     src/diffraction/StandardProfile.cpp
+    src/diffraction/ProfileShoebox.cpp
     src/diffraction/Shoebox.cpp
     src/diffraction/Profile3d.cpp
     src/diffraction/ProfileFitter.cpp

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "processinglab": {
+      "type": "stdio",
+      "command": "${workspaceFolder}/processing-lab/tools/pl_mcp/run_server.sh",
+      "env": {
+        "PL_SESSION": "${userHome}/Downloads/thaumatin_9_1-processinglab/session_20261204_headtohead",
+        "PL_FROZEN_HOLDOUT": "processing_20261206_205443"
+      }
+    }
+  }
+}

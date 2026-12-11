@@ -220,7 +220,9 @@ int main() {
         CHECK(rows[0].flag == 0);
     }
 
-    // A triplet must still go down the leave-one-out path, not the pair path.
+    // A triplet still rejects via leave-one-out first. After the outlier is
+    // removed, n_alive==2 so the residual pair screen examines the two
+    // survivors; when they agree it flags nothing.
     {
         std::vector<MosflmReflection> rows;
         rows.push_back(obs(1, 3, 4, 1, 100.0, 10.0));
@@ -231,9 +233,36 @@ int main() {
         cfg.z_cut = 3.0;
         const auto res = reject_symmetry_outliers(crystal, rows, cfg);
         CHECK_MSG(res.ok, res.reason);
-        CHECK(res.n_groups_pairs == 0u);
+        CHECK(res.n_groups_pairs == 1u);
         CHECK(res.n_rejected_pairs == 0u);
         CHECK(res.n_rejected == 1u);
+        CHECK(rows[0].flag == 0);
+        CHECK(rows[1].flag == 0);
+        CHECK((rows[2].flag & kIbadSymmetryOutlier) != 0);
+    }
+
+    // Residual pair after LOO: a group larger than 2 can be peeled to two
+    // discordant survivors that the initial size==2 branch never sees. On
+    // thaumatin ASU (3,1,1) LOO flagged 23 of 25 and left a GAPFIT doublet
+    // at z≈10.6 unflagged — the whole soft inner CC½≈0.77. After LOO stops
+    // at n_alive < min_group_size, the same symmetric pair screen must run.
+    {
+        std::vector<MosflmReflection> rows;
+        // Triplet: LOO rejects the gross 1267 first (n→2), then the residual
+        // pair screen must flag 100 vs 270 (joint z ≈ 6.2 > 3).
+        rows.push_back(obs(2, 1, 1, 1, 100.0, 10.0));
+        rows.push_back(obs(2, 1, 1, 2, 270.0, 25.7));
+        rows.push_back(obs(2, 1, 1, 3, 1267.0, 90.0));
+
+        OutlierRejectionSettings cfg;
+        cfg.z_cut = 3.0;
+        const auto res = reject_symmetry_outliers(crystal, rows, cfg);
+        CHECK_MSG(res.ok, res.reason);
+        CHECK(res.n_rejected == 3u);
+        CHECK(res.n_rejected_pairs == 2u);
+        CHECK(res.n_groups_pairs == 1u);
+        for (const auto& r : rows)
+            CHECK((r.flag & kIbadSymmetryOutlier) != 0);
     }
 
     // Tiny-σ beamstop zeros must not poison the mean and flag the strong

@@ -696,6 +696,10 @@ int run_command(int argc, char** argv) {
         // is not a double-scale path for the head-to-head merge.
         control << "SCALE ON\n"
                 << "OUTLIER ON\n";
+        // Keep module-gap-clipped boxes when ≥50% of the peak remains and
+        // measure them with the profile column only (summation invalid).
+        // Default OFF is MOSFLM-strict; 0.5 is the mid PAIRED-plan threshold.
+        control << "GAPFIT ON 0.5\n";
         control << "PROCESS " << f0 << " TO " << f1;
         if (m.oscillation_deg.set() && m.oscillation_deg.source != mosflm::io::MetadataSource::ImageHeader) {
             control << " ANGLE " << m.oscillation_deg.value;

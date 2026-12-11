@@ -45,8 +45,11 @@ struct OutlierRejectionSettings {
     /// disagreeing by ~760σ shipped unflagged and carried 99.95% of the
     /// inner shell's reported χ².
     ///
-    /// Applies to groups of exactly 2 regardless of ``min_group_size``,
-    /// which governs the leave-one-out path only.
+    /// Applies to groups that *arrive* with size 2 and to the residual pair
+    /// left when iterative leave-one-out stops at ``n_alive < min_group_size``
+    /// (a large group can peel down to two discordant survivors that the
+    /// size==2 branch never saw). ``min_group_size`` still governs only the
+    /// leave-one-out path.
     bool screen_pairs{true};
     /// Observations already carrying a non-zero FLAG are skipped.
     bool skip_existing_flags{true};
@@ -79,7 +82,9 @@ struct OutlierRejectionResult {
 /// equal-weight mean after each rejection). A single-pass LOO would flag
 /// good mates once a gross outlier pulls every other mean.
 /// Groups of exactly 2, which leave-one-out cannot reach, are screened by the
-/// symmetric test described on ``screen_pairs`` and flagged as a unit.
+/// symmetric test described on ``screen_pairs`` and flagged as a unit. The
+/// same pair screen runs on any residual doublet left after iterative
+/// leave-one-out stops below ``min_group_size``.
 /// Sets ``flag |= kIbadSymmetryOutlier``. Intensities and σ are unchanged.
 /// ``compute_data_quality`` skips any non-zero FLAG; Aimless rejects bit 4.
 [[nodiscard]] OutlierRejectionResult reject_symmetry_outliers(

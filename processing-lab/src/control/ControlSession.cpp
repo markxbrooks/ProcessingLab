@@ -10,6 +10,7 @@
 #include "mosflm/diffraction/DetectorInit.hpp"
 #include "mosflm/diffraction/PartialSummation.hpp"
 #include "mosflm/diffraction/Profile3d.hpp"
+#include "mosflm/diffraction/ProfileShoebox.hpp"
 #include "mosflm/diffraction/ReflectionPredictor.hpp"
 #include "mosflm/diffraction/Shoebox.hpp"
 #include "mosflm/diffraction/Strategy.hpp"
@@ -714,6 +715,21 @@ void ControlSession::apply_keyword(
                     args.size() < 2 || upper(args[1]) == "ON";
                 return;
             }
+            if (u0 == "LEARNMIN" || u0 == "LEARNISIGI") {
+                if (args.size() < 2) {
+                    throw std::invalid_argument(
+                        "CONTROL PROFILE LEARNMIN needs an I/σ threshold"
+                    );
+                }
+                state_.profile_learn_min_isigi =
+                    require_double(args[1], "LEARNMIN");
+                if (!(state_.profile_learn_min_isigi > 0.0)) {
+                    throw std::invalid_argument(
+                        "CONTROL PROFILE LEARNMIN must be > 0"
+                    );
+                }
+                return;
+            }
             if (u0 == "RADIALFRAME") {
                 state_.profile_radial_frame =
                     args.size() < 2 || upper(args[1]) == "ON";
@@ -725,6 +741,48 @@ void ControlSession::apply_keyword(
                 if (args.size() >= 3) {
                     state_.profile_width_gamma =
                         require_double(args[2], "WIDTHNORM");
+                }
+                return;
+            }
+            if (u0 == "HOLDOUT") {
+                state_.profile_holdout =
+                    args.size() < 2 || upper(args[1]) == "ON";
+                return;
+            }
+            if (u0 == "SHOEBOX") {
+                // PROFILE SHOEBOX ON [N] [MARGIN m]
+                state_.profile_shoebox = true;
+                for (std::size_t i = 1; i < args.size(); ++i) {
+                    const std::string u = upper(args[i]);
+                    if (u == "ON") {
+                        continue;
+                    }
+                    if (u == "OFF") {
+                        state_.profile_shoebox = false;
+                        return;
+                    }
+                    if (u == "MARGIN") {
+                        if (i + 1 >= args.size()) {
+                            throw std::invalid_argument(
+                                "CONTROL PROFILE SHOEBOX MARGIN needs m"
+                            );
+                        }
+                        state_.profile_shoebox_margin =
+                            require_int(args[++i], "SHOEBOX MARGIN");
+                        if (state_.profile_shoebox_margin < 0) {
+                            throw std::invalid_argument(
+                                "CONTROL PROFILE SHOEBOX MARGIN must be >= 0"
+                            );
+                        }
+                        continue;
+                    }
+                    state_.profile_shoebox_target =
+                        require_int(args[i], "SHOEBOX");
+                    if (state_.profile_shoebox_target < 1) {
+                        throw std::invalid_argument(
+                            "CONTROL PROFILE SHOEBOX target must be >= 1"
+                        );
+                    }
                 }
                 return;
             }
@@ -1878,10 +1936,15 @@ double mosaic_for_prediction(const ControlState& state, double phi_deg) {
 void append_process_result(
     diffraction::ProcessResult& acc,
     diffraction::ProcessResult&& one,
-    int batch
+    int batch,
+    bool holdout_eval = false
 ) {
     for (auto& row : one.mosflm_reflections) {
         row.batch = batch;
+    }
+    for (auto& po : one.profile_observations) {
+        po.profile_batch = batch;
+        po.profile_holdout_eval = holdout_eval;
     }
     acc.batch_scans.push_back(
         {batch, one.scan.phi_start_deg, one.scan.phi_end_deg}
@@ -3047,8 +3110,8 @@ diffraction::ProcessRequest ControlSession::make_process_request(
 
     diffraction::StandardProfileSettings profile;
     profile.box = measurement;
-    // Eiger: learn from I/σ≥3; prefer profile only when pkratio is sane.
-    profile.learn_min_isigi = 3.0;
+    // Eiger default learn I/σ≥3; override with PROFILE LEARNMIN.
+    profile.learn_min_isigi = state_.profile_learn_min_isigi;
     profile.min_learners = 8;
     profile.fallback_sigma_px = 1.5;
     profile.prefer_profile = true;
@@ -3831,6 +3894,9 @@ ControlGoResult ControlSession::go(
     double scan_lo = std::numeric_limits<double>::infinity();
     double scan_hi = -std::numeric_limits<double>::infinity();
 
+    // Owned here so the post-PROCESS write (after PARTIALS) can see it.
+    std::unique_ptr<diffraction::ProfileShoeboxCollector> shoebox_collector;
+
     if (state_.profile_3d) {
         run_process_profile_3d(
             *this,
@@ -3881,6 +3947,47 @@ ControlGoResult ControlSession::go(
         bool ok{false};
     };
 
+    // Stratified peak-box capture (PROFILE SHOEBOX). With HOLDOUT ON, only
+    // eval blocks contribute (leakage-free). With HOLDOUT OFF, all frames
+    // contribute — for short non-holdout screens of a fitting change.
+    if (state_.profile_shoebox) {
+        diffraction::ProfileShoeboxCollector::Config scfg;
+        scfg.target_total = state_.profile_shoebox_target;
+        scfg.phi_margin = state_.profile_shoebox_margin;
+        scfg.have_cell = state_.has_cell;
+        if (state_.has_cell) {
+            scfg.cell = state_.cell;
+        }
+        const double px = image0.metadata.pixel_size_x_mm > 0.0
+                              ? image0.metadata.pixel_size_x_mm
+                              : 0.075;
+        const double py = image0.metadata.pixel_size_y_mm > 0.0
+                              ? image0.metadata.pixel_size_y_mm
+                              : 0.075;
+        const double bx_mm = state_.has_beam ? state_.beam_x_mm
+                                            : image0.metadata.beam_x_mm;
+        const double by_mm = state_.has_beam ? state_.beam_y_mm
+                                            : image0.metadata.beam_y_mm;
+        scfg.beam_x_px = bx_mm / px;
+        scfg.beam_y_px = by_mm / py;
+        const int t = std::max(1, scfg.target_total);
+        scfg.quota_low = (t * 18) / 30;
+        scfg.quota_mid = (t * 8) / 30;
+        scfg.quota_high = (t * 4) / 30;
+        scfg.quota_other =
+            std::max(0, t - scfg.quota_low - scfg.quota_mid - scfg.quota_high);
+        shoebox_collector =
+            std::make_unique<diffraction::ProfileShoeboxCollector>(scfg);
+        std::cout << "  PROFILE SHOEBOX: target " << t
+                  << " (low/mid/high/other "
+                  << scfg.quota_low << '/' << scfg.quota_mid << '/'
+                  << scfg.quota_high << '/' << scfg.quota_other
+                  << "), φ margin ±" << scfg.phi_margin
+                  << (state_.profile_holdout ? " [eval blocks only]"
+                                             : " [all frames; screen mode]")
+                  << '\n';
+    }
+
     // Standard-profile learners pooled across every block so far (read-only
     // inside the OpenMP region), as MOSFLM / XDS average over a block of
     // images rather than one frame.
@@ -3914,7 +4021,8 @@ ControlGoResult ControlSession::go(
     // Integrate frames [chunk0, chunk1] in parallel with frozen geometry
     // (state_ must not mutate inside the OpenMP region).
     const auto integrate_frames = [&](int chunk0, int chunk1, double chunk_sigmab,
-                                      double chunk_sigmar) {
+                                      double chunk_sigmar,
+                                      bool capture_shoebox = false) {
         const int n_chunk = chunk1 - chunk0 + 1;
         std::vector<FrameOutcome> outcomes(
             static_cast<std::size_t>(n_chunk)
@@ -3936,6 +4044,10 @@ ControlGoResult ControlSession::go(
                         : image::read_diffraction_image(img_path, frame);
                 auto req = make_process_request(image, frame);
                 req.profile.prior = profile_prior;
+                if (capture_shoebox && shoebox_collector) {
+                    req.profile.shoebox_collector = shoebox_collector.get();
+                    req.profile.shoebox_batch = frame;
+                }
                 outc.crystal = req.crystal;
                 diffraction::ProcessPipeline local_pipe;
                 auto one = local_pipe.run(req);
@@ -4264,12 +4376,30 @@ ControlGoResult ControlSession::go(
     for (int chunk0 = first; chunk0 <= last; chunk0 += chunk_size) {
         const int chunk1 = std::min(chunk0 + chunk_size - 1, last);
         const int n_chunk = chunk1 - chunk0 + 1;
+        // 1-based PROCESS block index for PROFILE HOLDOUT: odd = train
+        // (learn+fit), even = evaluate (fit from frozen prior only).
+        const int block_idx =
+            (chunk0 - first) / std::max(1, chunk_size) + 1;
+        const bool holdout_eval =
+            state_.profile_holdout && (block_idx % 2 == 0);
         if (multi && n_chunk > 1) {
             std::cout << "  PROCESS: frames " << chunk0 << "-" << chunk1
-                      << " (nproc=" << nproc << ") …" << std::flush;
+                      << " (nproc=" << nproc << ")";
+            if (state_.profile_holdout) {
+                std::cout << (holdout_eval ? " [HOLDOUT eval]"
+                                           : " [HOLDOUT train]");
+            }
+            std::cout << " …" << std::flush;
         }
-        auto outcomes = integrate_frames(chunk0, chunk1, sigmab, sigmar);
-        pool_profiles(outcomes);
+        // HOLDOUT ON → eval only; HOLDOUT OFF → every frame (screen).
+        const bool capture_shoebox =
+            static_cast<bool>(shoebox_collector) &&
+            (!state_.profile_holdout || holdout_eval);
+        auto outcomes =
+            integrate_frames(chunk0, chunk1, sigmab, sigmar, capture_shoebox);
+        if (!holdout_eval) {
+            pool_profiles(outcomes);
+        }
         if (multi && n_chunk > 1) {
             std::cout << " done\n";
         }
@@ -4403,7 +4533,9 @@ ControlGoResult ControlSession::go(
             state_.process_phi_covered_deg =
                 std::max(0.0, scan_hi - scan_lo);
             batch_profile.add(outc.result.profile_log);
-            append_process_result(acc, std::move(outc.result), frame);
+            append_process_result(
+                acc, std::move(outc.result), frame, holdout_eval
+            );
             ++n_frames;
         }
     }
@@ -4462,18 +4594,42 @@ ControlGoResult ControlSession::go(
             state_.process_phi_covered_deg = 0.0;
             state_.mosaic_trace.clear();
             state_.mosaic_schedule.clear();
+            // Drop first-pass learners so PROFILE HOLDOUT stays leakage-free.
+            profile_prior.reset();
+            // Fresh shoebox sample from the reintegrated eval fits.
+            if (shoebox_collector) {
+                shoebox_collector =
+                    std::make_unique<diffraction::ProfileShoeboxCollector>(
+                        shoebox_collector->config()
+                    );
+            }
             // Keep MOSAIC / divergence; geometry already updated.
+            // Honor PROFILE HOLDOUT on reintegrate too (same odd/even split).
             for (int chunk0 = first; chunk0 <= last; chunk0 += chunk_size) {
                 const int chunk1 = std::min(chunk0 + chunk_size - 1, last);
                 const int n_chunk = chunk1 - chunk0 + 1;
+                const int block_idx =
+                    (chunk0 - first) / std::max(1, chunk_size) + 1;
+                const bool holdout_eval =
+                    state_.profile_holdout && (block_idx % 2 == 0);
                 if (n_chunk > 1) {
                     std::cout << "  REINTEGRATE: frames " << chunk0 << "-"
-                              << chunk1 << " (nproc=" << nproc << ") …"
-                              << std::flush;
+                              << chunk1 << " (nproc=" << nproc << ")";
+                    if (state_.profile_holdout) {
+                        std::cout << (holdout_eval ? " [HOLDOUT eval]"
+                                                   : " [HOLDOUT train]");
+                    }
+                    std::cout << " …" << std::flush;
                 }
-                auto outcomes =
-                    integrate_frames(chunk0, chunk1, sigmab, sigmar);
-                pool_profiles(outcomes);
+                const bool capture_shoebox =
+                    static_cast<bool>(shoebox_collector) &&
+                    (!state_.profile_holdout || holdout_eval);
+                auto outcomes = integrate_frames(
+                    chunk0, chunk1, sigmab, sigmar, capture_shoebox
+                );
+                if (!holdout_eval) {
+                    pool_profiles(outcomes);
+                }
                 if (n_chunk > 1) {
                     std::cout << " done\n";
                 }
@@ -4517,7 +4673,7 @@ ControlGoResult ControlSession::go(
                         std::max(scan_hi, outc.result.scan.phi_end_deg);
                     batch_profile.add(outc.result.profile_log);
                     append_process_result(
-                        acc, std::move(outc.result), frame
+                        acc, std::move(outc.result), frame, holdout_eval
                     );
                     ++n_frames;
                 }
@@ -4584,6 +4740,139 @@ ControlGoResult ControlSession::go(
             std::cout << "  OMIT ledger: " << acc.omit_events.size()
                       << " events → \"" << path.string() << "\"\n";
         }
+    }
+    // Per-observation profile-fit diagnostics (source slot, volumes, GOF).
+    // Not part of the Aimless MTZ; side CSV for held-out I vs IPR analysis.
+    {
+        const auto path = output_path(state_, "profile_fit.csv");
+        std::ofstream ofs(path);
+        if (ofs) {
+            const auto source_name =
+                [](diffraction::ProfileSource s) -> const char* {
+                using PS = diffraction::ProfileSource;
+                switch (s) {
+                    case PS::Seed:
+                        return "seed";
+                    case PS::Local:
+                        return "local";
+                    case PS::Ring:
+                        return "ring";
+                    case PS::NearestRing:
+                        return "nearest_ring";
+                    case PS::Global:
+                        return "global";
+                }
+                return "global";
+            };
+            ofs << "batch,h,k,l,x_mm,y_mm,xobs_px,yobs_px,"
+                   "I,SIGI,IPR,SIGIPR,profile_ok,source,nlearn,"
+                   "pr3,p_valid,pr4_valid,gof,pkratio,"
+                   "n_masked,n_overload,summation_invalid,holdout_eval\n";
+            std::size_t n_rows = 0;
+            for (const auto& po : acc.profile_observations) {
+                if (!po.ok && !po.profile_ok) {
+                    continue;
+                }
+                ofs << po.profile_batch << ',' << po.h << ',' << po.k << ','
+                    << po.l << ',' << po.x_mm << ',' << po.y_mm << ','
+                    << po.xobs_px << ',' << po.yobs_px << ','
+                    << po.summation_intensity << ',' << po.summation_sigma
+                    << ',' << po.profile_intensity << ',' << po.profile_sigma
+                    << ',' << (po.profile_ok ? 1 : 0) << ','
+                    << source_name(po.profile_source) << ','
+                    << po.profile_nlearn << ',' << po.profile_pr3 << ','
+                    << po.profile_p_valid << ',' << po.profile_pr4_valid << ','
+                    << po.profile_gof << ',' << po.pkratio << ','
+                    << po.n_masked << ',' << po.n_overload << ','
+                    << (po.summation_invalid ? 1 : 0) << ','
+                    << (po.profile_holdout_eval ? 1 : 0) << '\n';
+                ++n_rows;
+            }
+            std::cout << "  PROFILE fit ledger: " << n_rows
+                      << " rows → \"" << path.string() << "\"\n";
+        }
+    }
+    // Held-out residual shoeboxes: expand ±φ margin, then write.
+    if (shoebox_collector && !shoebox_collector->empty()) {
+        const int margin = shoebox_collector->config().phi_margin;
+        if (margin > 0) {
+            diffraction::FrameCache cache(static_cast<std::size_t>(
+                std::max(8, 2 * margin + 2)
+            ));
+            cache.put(
+                resolve_image_path(image_override, first), first,
+                image::DiffractionImage{image0}
+            );
+            const auto path_of = [&](int fr) {
+                return resolve_image_path(image_override, fr);
+            };
+            for (auto& rec : shoebox_collector->records()) {
+                const int half = rec.side / 2;
+                const int nphi = 2 * margin + 1;
+                const int npix = rec.side * rec.side;
+                rec.D_stack.assign(
+                    static_cast<std::size_t>(nphi * npix), 0.0f
+                );
+                rec.mask_stack.assign(
+                    static_cast<std::size_t>(nphi * npix), 0
+                );
+                rec.nphi = nphi;
+                const int centre = margin;
+                for (int iphi = 0; iphi < nphi; ++iphi) {
+                    const int frame = rec.peak_frame - margin + iphi;
+                    if (frame < first || frame > last) {
+                        continue;
+                    }
+                    std::shared_ptr<const image::DiffractionImage> img;
+                    try {
+                        img = cache.get(path_of(frame), frame);
+                    } catch (const std::exception&) {
+                        continue;
+                    }
+                    if (!img) {
+                        continue;
+                    }
+                    const int w = img->metadata.width;
+                    const int h = img->metadata.height;
+                    for (int dr = -half; dr <= half; ++dr) {
+                        for (int dc = -half; dc <= half; ++dc) {
+                            const int col = rec.col0 + dc;
+                            const int row = rec.row0 + dr;
+                            const std::size_t j = static_cast<std::size_t>(
+                                iphi * npix + (dr + half) * rec.side +
+                                (dc + half)
+                            );
+                            if (col < 0 || row < 0 || col >= w || row >= h) {
+                                continue;
+                            }
+                            const std::size_t src =
+                                static_cast<std::size_t>(row) *
+                                    static_cast<std::size_t>(w) +
+                                static_cast<std::size_t>(col);
+                            if (src >= img->pixels.size()) {
+                                continue;
+                            }
+                            const auto raw = img->pixels[src];
+                            rec.D_stack[j] = static_cast<float>(raw);
+                            rec.mask_stack[j] = (raw >= 0) ? 1 : 0;
+                        }
+                    }
+                    // Keep central D/mask consistent with the stack.
+                    if (iphi == centre) {
+                        for (int j = 0; j < npix; ++j) {
+                            const std::size_t jj =
+                                static_cast<std::size_t>(centre * npix + j);
+                            rec.D[static_cast<std::size_t>(j)] =
+                                rec.D_stack[jj];
+                            rec.mask[static_cast<std::size_t>(j)] =
+                                rec.mask_stack[jj];
+                        }
+                    }
+                }
+            }
+        }
+        const auto dir = output_path(state_, "profile_shoeboxes");
+        shoebox_collector->write(dir);
     }
     // Mosaicity AUTOSIGMA trace (fit / EMA / applied / freeze).
     {

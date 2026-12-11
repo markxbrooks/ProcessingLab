@@ -2,7 +2,7 @@
 /* config.h.in.  Generated from configure.ac by autoheader.  */
 
 /* build date */
-#define BUILD_DATE "Thursday, October 29 2026 at 06:12"
+#define BUILD_DATE "Sunday, December 06 2026 at 05:48"
 
 /* build user */
 #define BUILD_USER "brooks"
@@ -21,7 +21,7 @@
 #define FORTRAN_COMPILER "gfortran"
 
 /* fortran compiler version */
-#define FORTRAN_VERSION "GNU Fortran (Homebrew GCC 15.1.0) 15.1.0 Copyright (C) 2025 Free Software Foundation, Inc. This is free software; see the source for copying conditions. There is NO warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+#define FORTRAN_VERSION "GNU Fortran (Homebrew GCC 16.2.0) 16.2.0 Copyright (C) 2026 Free Software Foundation, Inc. This is free software; see the source for copying conditions. There is NO warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
 
 /* Define to 1 if you have the <arpa/inet.h> header file. */
 #define HAVE_ARPA_INET_H 1

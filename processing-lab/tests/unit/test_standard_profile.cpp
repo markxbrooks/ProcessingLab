@@ -2,10 +2,12 @@
  * Standard-profile (Rossmann) fit: global + multi-region NMASKS tiling.
  */
 
+#include "mosflm/diffraction/ProfileShoebox.hpp"
 #include "mosflm/diffraction/StandardProfile.hpp"
 #include "test_util.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <cstdint>
 #include <set>
@@ -17,6 +19,7 @@ using mosflm::diffraction::IntegrationSettings;
 using mosflm::diffraction::PredictedReflection;
 using mosflm::diffraction::StandardProfileFitter;
 using mosflm::diffraction::StandardProfileSettings;
+using mosflm::diffraction::ProfileSource;
 using mosflm::image::DiffractionImage;
 
 namespace {
@@ -142,6 +145,17 @@ int main() {
     CHECK(obs[0].profile_gof > 0.0);
     CHECK(obs[0].profile_gof < 5.0);
     CHECK_EQ(obs[0].profile_region, 0);
+    // Single-tile fit with enough learners → Local (or Seed if starved).
+    CHECK(obs[0].profile_ok);
+    CHECK(obs[0].profile_nlearn >= 0);
+    CHECK(obs[0].profile_pr3 > 0.0);
+    CHECK(obs[0].profile_p_valid > 0.0);
+    CHECK(obs[0].profile_pr4_valid > 0.0);
+    CHECK(
+        obs[0].profile_source == ProfileSource::Local ||
+        obs[0].profile_source == ProfileSource::Global ||
+        obs[0].profile_source == ProfileSource::Seed
+    );
 
     // Multi-region: two differently shaped peaks in opposite corners.
     DiffractionImage image2;
@@ -187,6 +201,18 @@ int main() {
     // Sharp (first 10) and broad (next 10) land in different 2×2 tiles.
     CHECK(regions.size() >= 2u);
     CHECK(obs2[0].profile_region != obs2[10].profile_region);
+    // Instrumentation: every successful fit records a source and volume.
+    int n_sourced = 0;
+    for (const auto& o : obs2) {
+        if (!o.profile_ok) {
+            continue;
+        }
+        CHECK(o.profile_nlearn >= 0);
+        CHECK(o.profile_pr3 > 0.0);
+        CHECK(o.profile_p_valid > 0.0);
+        ++n_sourced;
+    }
+    CHECK(n_sourced >= 16);
 
     // Width normalisation: one slot, two spot widths.
     //
@@ -395,6 +421,74 @@ int main() {
     // And it has to change it the right way -- the stripe is spurious flux,
     // so ignoring it reads lower.
     CHECK(masked[0].profile_intensity < unmasked[0].profile_intensity);
+
+    // PROFILE SHOEBOX capture: collector receives peak D/mask/P from a fit.
+    {
+        DiffractionImage img_box;
+        img_box.metadata = image.metadata;
+        img_box.pixels.assign(64u * 64u, 40);
+        for (int i = 0; i < 16; ++i) {
+            plant_gaussian(img_box, 32, 32, 1.4, 500.0);
+        }
+        std::vector<PredictedReflection> preds_box;
+        for (int i = 0; i < 16; ++i) {
+            PredictedReflection p;
+            p.h = 1;
+            p.k = i;
+            p.l = 0;
+            p.x_mm = 0.0;
+            p.y_mm = 0.0;
+            p.fraction = 0.8;
+            p.phi_calc_deg = 12.0;
+            preds_box.push_back(p);
+        }
+        mosflm::diffraction::ProfileShoeboxCollector::Config cfg;
+        cfg.target_total = 8;
+        cfg.quota_low = 8;
+        cfg.quota_mid = 0;
+        cfg.quota_high = 0;
+        cfg.quota_other = 8;  // synthetic d unknown → Other
+        cfg.have_cell = false;
+        mosflm::diffraction::ProfileShoeboxCollector collector(cfg);
+        StandardProfileSettings ps_box;
+        ps_box.box.separation_x_mm = 1.0;
+        ps_box.box.separation_y_mm = 1.0;
+        ps_box.box.peak_half_px = 3;
+        ps_box.box.bg_rim_px = 2;
+        ps_box.box.mark_overlaps = false;
+        ps_box.learn_min_isigi = 3.0;
+        ps_box.min_learners = 5;
+        ps_box.prefer_profile = false;
+        ps_box.n_bins_x = 1;
+        ps_box.n_bins_y = 1;
+        ps_box.shoebox_collector = &collector;
+        ps_box.shoebox_batch = 42;
+        const IntegrationRequest ireq_box{img_box, det, preds_box, iset};
+        const auto fitted = StandardProfileFitter{}.fit(ireq_box, ps_box);
+        CHECK(!fitted.empty());
+        CHECK(fitted[0].profile_ok);
+        CHECK(collector.size() > 0);
+        CHECK(collector.records()[0].batch == 42);
+        CHECK(collector.records()[0].side == 7);
+        CHECK_EQ(
+            collector.records()[0].D.size(),
+            static_cast<std::size_t>(7 * 7)
+        );
+        CHECK_EQ(
+            collector.records()[0].P.size(), collector.records()[0].D.size()
+        );
+        const auto tmp =
+            std::filesystem::temp_directory_path() / "pl_shoebox_test";
+        std::filesystem::remove_all(tmp);
+        collector.write(tmp);
+        const auto round = mosflm::diffraction::read_profile_shoeboxes(tmp);
+        CHECK_EQ(round.size(), collector.size());
+        CHECK_EQ(round[0].side, collector.records()[0].side);
+        CHECK(
+            std::fabs(round[0].k_fit - collector.records()[0].k_fit) < 1e-4
+        );
+        std::filesystem::remove_all(tmp);
+    }
 
     return mosflm_test::finish("standard_profile");
 }

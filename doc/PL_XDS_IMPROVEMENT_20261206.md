@@ -70,9 +70,9 @@ re-opening the inverted cusp; no forced error-model `b`; aperture floor
 | --- | --- | --- | --- |
 | **0** | Enable SCALE+OUTLIER on the XDS-import `run` path (or always merge with Aimless `native-sum`) | This CORRECT is unscaled; XDS Rmeas includes decay/modulation/absorption | Aimless Rmeas / four-set Rfree within Stage-0 noise of prior best PL (`pl_noa` / Stage-4 cmb) vs this XDS |
 | **1** | SCALE before OUTLIER on `run` (**gated PASS** on `processing_20261206_105930`) | Unscaled FLAG=4 was 3.4%; scaled product 0.31% ≈ pl_noa; Rfree matches pl_noa | FLAG≈pl_noa; obs/pl_noa≈1; no Rfree regression — **done** |
-| **2** | Cut NEWALD (`2.5σ+osc`) — **gated PASS** on `processing_20261206_133738` | Was 1.31× XDS; now **1.15×**; omits −12%; Rfree flat vs scale | Median NEWALD ≤1.15× XDS; no Rfree/obs regression — **done** |
-| **3** | Weak-shell profile / σ follow-through | XDS holds 1.31 Å better under scaled CORRECT; Stage 4 work exists but this run is summation+unscaled | Four-set Rfree at 1.30 Å ≤ this XDS; outer CC½ not worse than Stage-4 best |
-| **4** | Detector edge / `detector_margin_px` beyond 1.5 Å | Completeness falls past 1.5 Å; plan already notes ~2% area cost from 24 px margin | Obs/completeness beyond 1.5 Å closer to XDS; no inner-shell regression |
+| **2** | Cut NEWALD (`2.5σ` then **`2.0σ+osc`**) — **PASS** | 3σ→2.5σ→**2.0σ**: NEWALD **1.014×** XDS on `processing_20261206_174847` | ≤1.15× then ≤1.10×; no Rfree/obs regression — **done** |
+| **3** | Weak-shell profile at merge (`scale-cmb`) — **PASS** | On reach25, cmb Rfree r130 **0.1878** vs XDS 0.2023; outer CC½ 0.440 (= Stage-4 cmb) | Rfree@1.30 ≤ XDS; outer CC½ ≥ Stage-4 — **done** |
+| **4** | Detector edge / `detector_margin_px` — **closed, no PROCESS change** | Unique compl already 98.1 vs 98.5%; `det_edge` only ~5.4k of ~25k beyond-1.5 miss; Rfree already ≪ XDS | Not worth margin lever — **done** |
 
 ### Priority 0 — fair CORRECT / merge
 
@@ -249,45 +249,388 @@ NEWALD and ~0.9 M `!ok` remain; next sequence item is Priority 3 (weak
 shells / merge profile), not further reach cuts unless a later run needs
 them. `GAPFIT` still deferred.
 
-### Priority 3 — weak shells
+### Priority 3 — weak shells (merge profile)
 
-Stage 4 already moved Rfree ahead of DIALS/Mosflm/XDS on earlier variants
-(`COMPARISON_PLAN` §2.6). Re-verify on **this** binary after Priority 0
-so outer-shell gaps are not confounded with missing SCALE. Prefer profile
-at **merge** (`scale-cmb` / Aimless), not changing stored `I`.
+**No PROCESS change.** Same gated product
+`processing_20261206_133738`; lever is Aimless merge mode only (stored `I`
+stays summation). Notes: `$S/notes/pl_xdsrun_p3/`.
 
-### Priority 4 — edge coverage
+| merge (reach25 MTZ) | Rmeas r130 | outer CC½@1.30 | Rfree r150 | Rfree r130 |
+| --- | ---: | ---: | ---: | ---: |
+| **scale-cmb** | **0.168** | **0.440** | **0.1763** | **0.1878** |
+| native-sum | 0.173 | 0.404 | 0.1792 | 0.1928 |
+| native-pro | 0.216 | 0.441 | — | — |
+| xds (native) | 0.150 | 0.483 | 0.1919 | 0.2023 |
+| pl_noa (native-sum) | 0.173 | 0.392 | 0.1795 | 0.1949 |
 
-Only after 1–3. Margin and high-angle completeness are secondary to
-`!ok` and fair scaling.
+- cmb − native-sum: r150 **−0.0029 (~1σ)**, r130 **−0.0050 (~2.5σ)**.
+- cmb − xds r130: **−0.0145** — clears “≤ this XDS” by a wide margin.
+- Outer CC½ 0.440 matches Stage-4 `scale-cmb` and beats native-sum 0.404;
+  still below XDS 0.483 (CC½ half retired as a hard gate in Stage 4).
+- `native-pro` alone worsens Rmeas; combine is the useful path.
+
+**Verdict: PASS.** Headline weak-shell / 1.30 Å comparisons for this
+sequence should use **`scale-cmb`** on the reach25 `correct.mtz`. Next:
+Priority 4 (detector edge / margin) only if completeness beyond 1.5 Å is
+the remaining deficit worth a PROCESS lever.
+
+### Priority 4 — edge coverage (diagnosis; no lever)
+
+Product: `processing_20261206_133738`. Margin stays
+`kProcessDetectorMarginPx = 24` (~2.24% detector area). Notes:
+`$S/notes/pl_xdsrun_p4/`.
+
+| | PL reach25 | XDS | ratio |
+| --- | ---: | ---: | ---: |
+| obs 1.5–1.3 Å | 312,904 | 330,991 | 0.945 |
+| obs d<1.3 Å | 60,320 | 67,580 | 0.893 |
+| obs d<1.5 Å total | 373,224 | 398,571 | 0.936 |
+| unique compl outer@1.30 (Aimless) | **98.1%** | **98.5%** | — |
+| obs within 24 px of detector edge | 736 (0.05%) | 27,084 (1.81%) | — |
+
+classify vs XDS: miss 4.48%; `det_edge` **5,392** (8% of misses, almost
+all d<1.5). Same shell: `other_unmatched` 22,781 + `not_ok` 5,164 — margin
+is at most ~20% of the beyond-1.5 observation hole and ~0.36% of all XDS
+obs. Unique completeness is already within 0.4 pp of XDS; four-set Rfree
+at 1.30 with `scale-cmb` is **0.1878 vs XDS 0.2023**.
+
+**Verdict: no PROCESS change.** Shrinking the 24 px REEK margin would buy
+a few thousand edge observations of dubious measurement quality and risk
+Rfree for a deficit that is not the limiting factor after Priorities 0–3.
+### Optional follow-on — `GAPFIT ON 0.5` (measured 2026-12-06)
+
+**Change:** `run` injects `GAPFIT ON 0.5` (profile-only for boxes with
+≥50% valid peak pixels). Product:
+`$S/xds/processing_20261206_155342/` (tag **pl_gapfit**). Notes:
+`$S/notes/pl_xdsrun_gapfit/`.
+
+| | omits (!ok) | obs→1.5 Å /XDS | miss vs XDS | Rfree r150 cmb | Rfree r130 cmb |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **gapfit** | **702k** | **1.003** (all shells ≥0.99) | **2.38%** | **0.1760** | **0.1871** |
+| reach25 | 914k | 0.979 | 4.48% | 0.1763 | 0.1878 |
+
+- Omits **−23%**; classify `not_ok` among XDS misses **26k → 592**.
+- Every shell to 1.5 Å clears the ≥0.98 obs/XDS gate (first time in this
+  sequence).
+- Rfree noise-flat / slightly ahead of reach25 cmb; still ≪ XDS.
+- NEWALD unchanged (~4142, still ~1.14× XDS). Aimless overall CC½ showed a
+  soft low-res blip (inner shell 0.795) — watch, but Rfree is the gate.
+
+**Verdict: PASS — keep.** Best stack is now PROCESS **gapfit** + merge
+**`pl_gapfit_cmb`**.
+
+### Optional follow-on — reach `2.0σ+osc` (measured 2026-12-06)
+
+**Change:** `ReflectionPredictor.cpp` φ reach `2.5*sigma+osc` →
+`2.0*sigma+osc` (still with SCALE + GAPFIT). Product:
+`$S/xds/processing_20261206_174847/` (tag **pl_reach20**). Notes:
+`$S/notes/pl_xdsrun_reach20/`.
+
+| | NEWALD med | /XDS | early 1–25 | omits | obs/gapfit | Rfree r150 cmb | Rfree r130 cmb |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **reach20** | **3690** | **1.014** | **3816** | **624k** | **0.9999** | **0.1762** | **0.1872** |
+| gapfit (2.5σ) | 4142 | 1.138 | 4362 | 702k | — | 0.1760 | 0.1871 |
+| XDS | 3640 | 1 | 3824 | — | — | 0.1919 | 0.2023 |
+
+**Verdict: PASS — keep.** NEWALD essentially matched to XDS (gate was
+≤1.10×); obs and Rfree noise-flat vs gapfit. Best PROCESS is now
+**reach20**; best merge **`pl_reach20_cmb`**.
+
+### Low-res Rmeas probe (2026-12-06)
+
+Best stack `pl_reach20_cmb` beats XDS on four-set Rfree and outer shells, but
+low-angle Rmeas is higher by ~0.015–0.019. That is a **localized** consistency
+gap, not evidence the dataset is worse overall.
+
+#### Phase 0 — comparison hygiene
+
+Like-for-like Aimless identity for the headline pair:
+
+| | PL `pl_reach20_cmb` | XDS `xds` |
+| --- | --- | --- |
+| Pointless SG | P 41 21 2 (92) | P 41 21 2 (92) |
+| Aimless mode | `scale-cmb` (`INTENSITIES COMBINE`) | `native` (`ONLYMERGE`) |
+| RESOLUTION | LOW 19.7 HIGH 1.50 / 1.30 | same |
+| BINS | 20 | 20 |
+| Batches | 2400 | 2400 |
+
+Do **not** compare PROCESS `IMAGE_RMEAS` (unscaled) to these Aimless/XDS
+CORRECT figures.
+
+Lowest shells (Aimless Rmeas):
+
+| cutoff | shell (d_mid) | PL reach20 cmb | XDS | Δ |
+| --- | ---: | ---: | ---: | ---: |
+| r150 | 9.49 Å | **0.066** | 0.047 | +0.019 |
+| r150 | 5.48 Å | 0.057 | 0.054 | +0.003 |
+| r130 | 8.22 Å | **0.064** | 0.051 | +0.013 |
+| mid ~2.3–2.5 Å | — | ≈ tied | — | — |
+| outer | 1.52 / 1.32 Å | **0.708 / 1.553** | 0.995 / 2.469 | PL better |
+
+Already-known discriminators (do not re-run):
+
+1. **Merge-time IPR is not the fix.** `pl_reach25_pro` inner Rmeas **0.177**
+   vs cmb **0.063** vs XDS **0.047** — profile-at-merge worsens the gap.
+2. **GAPFIT is not the cause of the vs-XDS Rmeas gap.** `pl_reach25_cmb`
+   (pre-GAPFIT) already has low-res **0.063** vs XDS **0.047**. GAPFIT did
+   introduce a soft inner CC½ blip (~0.77 on reach20 cmb) — track separately.
+
+#### Phase 1 — `INTENSITY PROFILE` as primary `I` (FAIL / REVERT)
+
+Product: `$S/xds/processing_20261206_194650/` (tag **pl_profile**). Notes:
+`$S/notes/pl_xdsrun_profile/`. Injection into `run` CONTROL reverted.
+
+| | low-res Rmeas r150 / r130 | overall Rmeas r150 | Rfree r150 / r130 | obs 20–6 Å /XDS |
+| --- | ---: | ---: | ---: | ---: |
+| **profile cmb** | **0.087 / 0.090** | **0.169** | 0.1781 / 0.1866 | **0.857 FAIL** |
+| reach20 cmb | 0.066 / 0.064 | 0.145 | 0.1762 / 0.1872 | ~1.00 |
+| XDS | 0.047 / 0.051 | 0.131 | 0.1919 / 0.2023 | 1 |
+
+OUTLIER rose to **1.26%** (reach20 ~0.3%). Stored PROFILE worsens the
+low-res gap (same direction as merge-time `native-pro`). **Do not keep.**
+
+**Reading (not “profile fitting is impossible”):** fitting a profile shape and
+using that profile as primary `I` are separate. The Phase-1 path is harmful;
+that does not prove every future profile estimate must be. Strongest warning
+is the **20–6 Å obs ratio 0.857** (overall ~0.99 masks it) plus OUTLIER
+0.3%→1.26% — so the Rmeas rise mixes **worse agreement** and a **changed
+observation population**.
+
+Matched diagnosis on reach20 `correct.mtz` (same rows: `I`=sum, `IPR`=profile;
+notes `$S/notes/pl_xdsrun_profile/matched_*.txt`):
+
+| check | result |
+| --- | --- |
+| Low-res mate proxy, identical FLAG0 d>6 | sum **0.058** vs IPR **0.169** (Δ +0.111) |
+| FLAG0 d>6 count, PROFILE-as-I product / reach20 | **0.850** (4527 reach-only lost) |
+| Strong IPR/I @ 20–6 Å | med **1.116**; 13.8% \|Δ\|>3σ_I; σ_P/σ_I med **0.725** |
+| Strong IPR/I @ \<2 Å | med **0.82–0.92**; σ_P/σ_I **1.2–1.6** |
+
+So current profile intensities disagree more among mates even without
+selection change; under-confident/over-confident σ at low-res can also feed
+OUTLIER. Keep summation `I`. Revisit profile only after a revised fit improves
+matched-obs agreement **and** preserves low-res coverage.
+
+#### Phase 2 — batch / XY clustering (NO CLUSTER)
+
+On `processing_20261206_174847`. Notes: `$S/notes/pl_xdsrun_lowres_cluster/`.
+
+- Scaled per-image Rmeas: med 17.4%; only 7 spikes > mean+3σ — not a bad
+  sector.
+- Low-res (d>6) batch proxy: 4/454 hot batches (n≈10 each); block means flat.
+- Detector XY: mean |z| **identical** near beam vs far; no panel tile hotspot.
+- `scale_residual.py` 20–6 Å: **crystal-frame** excess **3.4×** (absorption-like);
+  detector only 1.5×.
+
+**No mask/bg PROCESS lever.** Next: `SCALE ON DECAY`.
+
+#### Phase 3 — `SCALE ON DECAY` (MARGINAL / not adopted)
+
+Product: `$S/xds/processing_20261206_200431/` (tag **pl_decay**). Notes:
+`$S/notes/pl_xdsrun_decay/`. Relative B = **0.154 Å²**. `run` inject reverted
+to `SCALE ON`.
+
+| | low-res Rmeas r150 / r130 | Rfree r150 / r130 | inner CC½ r150 | outer CC½@1.30 |
+| --- | ---: | ---: | ---: | ---: |
+| **decay cmb** | **0.062 / 0.062** | 0.1768 / 0.1884 | **0.999** | 0.421 |
+| reach20 cmb | 0.066 / 0.064 | 0.1762 / 0.1872 | 0.770 | 0.448 |
+| XDS | 0.047 / 0.051 | 0.1919 / 0.2023 | 1.000 | 0.483 |
+
+DECAY trims ~0.004 of the ~0.019 low-res excess and clears the GAPFIT-era
+inner CC½ blip; Rfree is noise-flat. It does **not** close the vs-XDS gap.
+Phase 2’s crystal-frame absorption signal (3.4×) remains the stronger
+residual hypothesis — out of scope for this probe (no stacking).
+
+**Probe complete.** Best PROCESS stays `processing_20261206_174847`
+(SCALE + GAPFIT + 2.0σ); best merge **`pl_reach20_cmb`**.
+
+### Profile held-out path (next)
+
+DECAY is **closed** (not re-run). Summation stays primary `I`; IPR is
+diagnostic until a held-out comparison passes. Work sequence:
+
+1. Instrument 2D fit (`profile_source`, nlearn, pr3/`p_valid`, GOF) →
+   `profile_fit.csv`
+2. `PROFILE HOLDOUT ON`: odd blocks train, even blocks fit from frozen prior
+3. Baseline held-out I vs IPR (mate proxy, retention) — no model change
+4. **`PROFILE SHOEBOX`**: stratified held-out peak boxes (+ ±φ margin) for
+   residual maps `R = D − (B + kP)`; analyse with `profile_residual.py`
+   — capture product `processing_20261206_211436` (2266 boxes; 1260 at
+   20–6 Å). Overall core−rim residual ≈ 0 (slightly negative).
+5. Held-out **baseline** (pr3 volume): `processing_20261206_205443`
+   (2400 frames). Mate proxy eval: I=1.183 IPR=1.246 Δ=+0.063; low-res
+   d>6 Δ=+0.049 (IPR worse). Success for this step = diagnostic only.
+6. One lever: intensity volume = `p_valid` (not full-box `pr3`) — **not
+   adopted**. Short holdout gate `processing_20261206_212122` vs baseline
+   `…205010`: mate Δ(IPR−I) +0.057→+0.062 (worse); low-res Δ +0.036→+0.036
+   (flat); FLAG0 retention OK (2931→2944). Reverted to `pr3`.
+7. Audit `PROFILE 3D` masked/overload normalization separately (stays OFF)
+
+### Frozen end-gate (do not re-PROCESS)
+
+**`processing_20261206_205443`** is the immutable held-out reference:
+
+| Metric | Value |
+| --- | --- |
+| eval `profile_ok` rows | 4,137,678 |
+| mate proxy I / IPR / Δ | 1.1832 / 1.2465 / **+0.0633** |
+| d>6 Å I / IPR / Δ (n=49855) | 1.1335 / 1.1821 / **+0.0486** |
+
+Do **not** tune profile parameters against its eval rows. Judge a candidate
+once at the end with streaming `profile_holdout.py` or a stratified extract
+from `tools/headtohead/profile_fit_extract.py` (~80k rows). Shoebox diagnosis
+uses `processing_20261206_211436` (exploratory φ stacks; not the end-gate).
+
+### Shoebox-led one-lever attempt (`PROFILE FLUXWEIGHT`)
+
+Deep residuals on 2266 boxes (`profile_residual.py --deep`): strongest
+structured signal was **too-broad** profiles on I/σ 10–30 (core−rim
+med=−1.515) and mid-partials — matching unweighted-learner bias docs.
+
+| Step | Result |
+| --- | --- |
+| Short screen `…215453` (HOLDOUT OFF + SHOEBOX) | I/σ 10–30 core−rim −1.515→−0.430 (improved); 20–6 Å drifted toward too-narrow |
+| Full 2400 `…220909` vs frozen `…205443` | mate Δ **+0.0633→+0.0756** overall, **+0.0486→+0.0657** d>6 — **worse** |
+| FLAG0 retention | 1,479,888→1,479,803; low 17,455→17,435 (OK) |
+
+**Not adopted.** Summation stays primary `I`; `PROFILE FLUXWEIGHT` remains
+default OFF. High-res shoebox n=400 is underpowered; φ-stack residuals are
+exploratory only. Do not re-try `p_valid` or FLUXWEIGHT without new evidence.
+
+**Absorption is not the next PROCESS lever for Rmeas.** COMPARISON_PLAN
+§2.6 item 9: crystal-frame residual structure does not predict merge
+quality (DIALS has more of it and better Rmeas); strong low-res mates are
+level. The remaining signature is profile *shape* (too broad / too narrow
+by I/σ).
+
+### `PROFILE LEARNMIN 5` (screen reject; no 2400)
+
+CONTROL `PROFILE LEARNMIN` added (default still **3**). Short screen
+`processing_20261206_223048` vs frozen shoebox residuals: I/σ 10–30
+core−rim −1.515→−1.456 (no meaningful change). **Rejected at screen** —
+no full holdout gate. Excluding weak learners alone does not fix the
+too-broad band that FLUXWEIGHT also failed to convert into mate-proxy
+gains.
+
+Retired without new evidence: `p_valid` volume, `FLUXWEIGHT`, `LEARNMIN 5`.
+Best PROCESS remains `processing_20261206_174847` / `pl_reach20_cmb`.
+Profile-as-I stays off. Frozen holdout end-gate stays `…205443`.
+
+### Fresh SHOEBOX replicate (801–1200) — pattern not reproduced
+
+Paused weight tuning. Fresh non-holdout capture
+`processing_20261206_223604` (SHOEBOX 3000, frames 801–1200) vs frozen
+`…211436` I/σ 10–30 too-broad signature:
+
+| check | result |
+| --- | --- |
+| I/σ 10–30 core−rim ≤ −0.5 | **FAIL** — stratum empty (n=0); capture is 2938× I/σ&lt;3 |
+| ≥2 radius bins | FAIL (no I/σ 10–30 boxes) |
+| Both frame halves | FAIL |
+
+**Leave profile fitting unchanged.** No cause dive / estimator change /
+holdout promote. Next work: non-profile measured gaps (low-res Rmeas on
+`pl_reach20_cmb` vs XDS), not absorption as a PROCESS lever.
 
 ## 4. Non-goals
 
 - Live Sweep / scan-varying **orientation** refine (DIALS-style).
-- Switching default stored intensity to profile.
+- Switching default stored intensity to profile (except gated Phase-1 probe).
 - Re-introducing inverted `exclude_cusp` (zero-layer cull).
 - Stacking multiple levers in one 2400-frame run.
 - Widening soft CTest gates to hide scale or recall regressions.
+- Re-running `SCALE ON DECAY` or mixing it with profile levers.
 
 ## 5. Next measurement recipe
 
 ```bash
 S=~/Downloads/thaumatin_9_1-processinglab/session_20261204_headtohead
-PL=$S/xds/processing_20261206_133738   # gated 2.5σ reach product
+PL=$S/xds/processing_20261207_013945   # 2.0σ + GAPFIT + residual OUTLIER pair
 T=processing-lab/tools/headtohead
 
-$T/merge.sh $S pl_xdsrun_reach25 r150 "HKLIN $PL/correct.mtz" native-sum 1.50 19.7
-$T/merge.sh $S pl_xdsrun_reach25 r130 "HKLIN $PL/correct.mtz" native-sum 1.30 19.7
-$T/dimple_sweep.sh $S pl_xdsrun_reach25 r150
-$T/dimple_sweep.sh $S pl_xdsrun_reach25 r130
-/Applications/ccp4-9/bin/ccp4-python $T/collect_rfree_noise.py $S \
-  --names pl_xdsrun_reach25 pl_xdsrun_scale pl_noa xds --tags r150 r130
+$T/merge.sh $S pl_outlier_pair r150 "HKLIN $PL/correct.mtz" scale-cmb 1.50 19.7
+$T/merge.sh $S pl_outlier_pair r130 "HKLIN $PL/correct.mtz" scale-cmb 1.30 19.7
+$T/dimple_sweep.sh $S pl_outlier_pair r150
+$T/dimple_sweep.sh $S pl_outlier_pair r130
 ```
 
-**Priority 0–2 done.** Best product: `processing_20261206_133738`
-(`pl_xdsrun_reach25`). Notes in `$S/notes/pl_xdsrun_reach25/`. Next:
-Priority 3 (weak-shell / merge profile follow-through at 1.30 Å); `GAPFIT`
-only if a later obs/gap diagnosis warrants it.
+**Sequence + follow-ons + low-res probe complete.** Best PROCESS (after
+residual OUTLIER pair screen, 2026-12-07):
+`processing_20261207_013945` (SCALE + `GAPFIT ON 0.5` + **2.0σ** reach +
+residual pair screen); best merge: **`pl_outlier_pair`**. Prior best
+`processing_20261206_174847` / `pl_reach20_cmb` is the pre-fix baseline
+(soft inner CC½ 0.77). NEWALD ≈ XDS; obs/XDS ≥0.98; Rfree ≪ XDS. Profile
+weight/learner path closed. Absorption is **not** the next PROCESS lever
+(COMPARISON_PLAN §2.6 item 9).
+
+### Low-res Rmeas localized (2026-12-06, post-profile pause)
+
+Notes: `$S/notes/pl_xdsrun_lowres_gap/`. Product MTZ vs XDS
+`merge/xds/pointless.mtz`; Aimless `pl_reach20_sum` = same MTZ under
+`scale-sum`.
+
+| check | result |
+| --- | --- |
+| Aimless inner d=9.49 cmb / sum / XDS | **0.066 / 0.053 / 0.047** |
+| COMBINE share of +0.019 headline | **~0.013** (do not switch merge: Rfree cmb 0.1762 vs sum 0.1789) |
+| Residual I-column gap | **~+0.006** |
+| `rmeas_deciles` 20–6 Å vs XDS | weak d1 ratio **1.52**; strong d7–10 **1.05–0.92**; shell 1.083 |
+| Soft inner CC½ 0.770 | identical on sum and cmb → not COMBINE; see OUTLIER fix below |
+| `scale_residual` 20–6 / 6–2 | crystal 3.4× / 9.5× — unchanged; still not an absorption PROCESS lever |
+
+### GAPFIT soft-CC½ localized (2026-12-06)
+
+Notes: `$S/notes/pl_xdsrun_gapfit_cc/`. Marker: `|I−IPR|` bit-equal after LP
+(GAPFIT copies profile into both columns). **32 211** fills (2.17%); **88**
+at FLAG0 d≥9 Å. Odd/even batch CC d≥9: all **0.756** → drop fills **0.9997**
+(`pl_fw` without GAPFIT matches 0.9997).
+
+Post-hoc filter → merge `pl_reach20_nogap_sim` scale-cmb + DIMPLE:
+
+| | inner Rmeas / CC½ | Rfree r150 / r130 | obs/reach20 to 1.5 Å |
+| --- | ---: | ---: | ---: |
+| reach20 cmb | 0.066 / 0.770 | **0.1762 / 0.1872** | 1 |
+| nogap sim | 0.061 / **1.000** | 0.1763 / 0.1875 | **0.977 FAIL** |
+
+**Keep `GAPFIT ON 0.5`.** Turning GAPFIT off restores CC½ but fails the
+obs gate. σ inflation on fills cannot restore Aimless CC½.
+
+### Soft CC½ = residual OUTLIER pair (fix adopted 2026-12-06)
+
+Notes: `$S/notes/pl_xdsrun_gapfit_sigma/`. The collapse is **one ASU group**
+`(3,1,1)` (d≈18 Å): two FLAG0 GAPFIT fills I=270 vs I=1267 (pair z≈10.6).
+CORRECT LOO started with 25 mates, flagged 23, stopped at `n_alive < 3`;
+the size==2 pair screen never ran on the residual doublet.
+
+Post-hoc drop of those **2** obs → merge `pl_reach20_gapclean`:
+
+| | inner Rmeas / CC½ | Rfree r150 / r130 | obs/reach20 |
+| --- | ---: | ---: | ---: |
+| reach20 cmb | 0.066 / 0.770 | 0.1762 / 0.1872 | 1 |
+| gapclean (drop 2) | 0.062 / **1.000** | **0.1762 / 0.1873** | **1.000** |
+
+**PROCESS fix:** after iterative LOO, screen any residual alive pair with
+the same symmetric test (`OutlierRejection.cpp`). Unit test
+`outlier_rejection` OK.
+
+### Residual OUTLIER pair — full gate (2026-12-07) **PASS — keep**
+
+Product: `$S/xds/processing_20261207_013945/` (tag **pl_outlier_pair**).
+Notes: `$S/notes/pl_xdsrun_outlier_pair/`.
+
+| check | outlier_pair | reach20 cmb | XDS |
+| --- | ---: | ---: | ---: |
+| OUTLIER FLAG4 | **5028** (+2) | 5026 | — |
+| ASU (3,1,1) FLAG0 | **0** | 2 | — |
+| inner Rmeas / CC½ r150 | **0.062 / 1.000** | 0.066 / 0.770 | 0.047 / 1.000 |
+| Rfree r150 / r130 | **0.1762 / 0.1873** | 0.1762 / 0.1872 | 0.1919 / 0.2023 |
+| obs/reach20 to 1.5 Å | **1.000** | — | — |
+
+Log: multiplicity-2 residual pair screen flagged **1 pair** (the GAPFIT
+doublet). Soft CC½ restored; Rfree/obs/NEWALD noise-flat vs reach20.
+
+**Best PROCESS:** `processing_20261207_013945`. **Best merge:**
+`pl_outlier_pair` (scale-cmb). GAPFIT ON 0.5 unchanged.
 
 Plot mosaicity anytime with
 `tools/headtohead/plot_mosaic_trace.py --pl-csv $PL/mosaic_trace.csv --xds-lp $S/xds/INTEGRATE.LP`.

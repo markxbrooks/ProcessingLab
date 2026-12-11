@@ -184,16 +184,16 @@ PredictionResult predict_rocking(
                     // the domain is not mosaicity-only when SIGMAB is set.
                     const double sigma_m_phi = sigma_m / zeta;
                     const double sigma = std::hypot(sigma_m_phi, sigma_d);
-                    // Predict only within the ±2.5σ core (+ one osc), not the
+                    // Predict only within the ±2σ core (+ one osc), not the
                     // old 4σ+2·osc skirts that filled NEWALD with
                     // background-only slices (thaumatin: ~9k → target ~4k).
                     // Stage 3 tried ±4σ+osc: preds rose 11M→14M but
                     // integrated stayed flat — the extras were all !ok.
-                    // Priority 2 (2026-12-06): 3σ+osc was still 1.31× XDS
-                    // NEWALD on the SCALE-gated thaumatin product; 2.5σ+osc
-                    // is the one-lever cut toward the ≤1.15× gate.
+                    // Priority 2: 3σ+osc → 2.5σ+osc reached 1.15× XDS.
+                    // Follow-on (2026-12-06): 2.0σ+osc toward ≤1.10× after
+                    // GAPFIT left NEWALD still ~1.14× on the gated product.
                     const double osc = std::max(f1 - f0, 0.0);
-                    const double reach = 2.5 * sigma + osc;
+                    const double reach = 2.0 * sigma + osc;
                     if (phic + reach < f0 || phic - reach > f1) {
                         continue;
                     }

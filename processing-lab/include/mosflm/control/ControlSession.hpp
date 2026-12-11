@@ -335,6 +335,19 @@ struct ControlState {
     bool profile_radial_frame{false};
     /// ``PROFILE FLUXWEIGHT ON``: pool learners as Σ(od − bg) / Σvolume.
     bool profile_flux_weight{false};
+    /// ``PROFILE LEARNMIN <isigi>``: minimum summation I/σ for a spot to
+    /// contribute to the learned profile. PROCESS default 3.0 (Eiger).
+    double profile_learn_min_isigi{3.0};
+    /// ``PROFILE HOLDOUT ON``: odd PROCESS blocks train (learn+fit); even
+    /// blocks evaluate only — fit from the frozen prior, do not pool that
+    /// block's learners. Default OFF.
+    bool profile_holdout{false};
+    /// ``PROFILE SHOEBOX ON [N]``: stratified peak boxes for residual maps.
+    /// With HOLDOUT ON: eval blocks only. With HOLDOUT OFF: all frames
+    /// (screen mode). Default OFF.
+    bool profile_shoebox{false};
+    int profile_shoebox_target{3000};
+    int profile_shoebox_margin{2};
 
     bool findspots_pending{false};
     FindSpotsControlSettings findspots{};

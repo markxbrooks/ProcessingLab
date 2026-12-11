@@ -3,11 +3,24 @@
 #include "mosflm/diffraction/MeasurementBox.hpp"
 #include "mosflm/diffraction/SummationIntegrator.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
 
+// ProfileShoeboxCollector is incomplete here to avoid a circular include;
+// the .cpp includes ProfileShoebox.hpp.
+
 namespace mosflm::diffraction {
+
+/// Which standard-profile slot supplied the shape for a fit.
+enum class ProfileSource : std::uint8_t {
+    Seed = 0,         ///< Gaussian seed (too few global learners)
+    Local = 1,        ///< Detector tile with enough learners
+    Ring = 2,         ///< Same 2θ ring slot
+    NearestRing = 3,  ///< Adjacent populated 2θ ring
+    Global = 4,       ///< Whole-detector accumulator
+};
 
 /// One standard-profile fitted observation (MOSFLM INTEG3/INTEG4 contract).
 ///
@@ -27,6 +40,20 @@ struct ProfileObservation : MeasObservation {
     bool profile_ok{false};
     /// Detector-region index ``iy * n_bins_x + ix`` (0 if global-only).
     int profile_region{0};
+    /// Slot that supplied the fitted shape (seed / local / ring / …).
+    ProfileSource profile_source{ProfileSource::Global};
+    /// Learner count for the chosen slot at fit time.
+    int profile_nlearn{0};
+    /// Full peak-box ΣP (including pixels later skipped as invalid).
+    double profile_pr3{0.0};
+    /// Valid-pixel ΣP (DEFPIX-ok, not overloaded).
+    double profile_p_valid{0.0};
+    /// Valid-pixel ΣP² used as the LS denominator.
+    double profile_pr4_valid{0.0};
+    /// PROCESS batch (frame) this observation came from; set when appending.
+    int profile_batch{0};
+    /// True when ``PROFILE HOLDOUT`` marked this block as evaluate-only.
+    bool profile_holdout_eval{false};
 };
 
 /// Learned standard-profile sums: unit-volume learner profiles, sampled by
@@ -150,6 +177,11 @@ struct StandardProfileSettings {
     /// above -- where the flux-weighted estimator would have been 3.4% the
     /// other way (COMPARISON_PLAN §2.6 item 16).
     bool flux_weighted{false};
+    /// Optional stratified shoebox capture (``PROFILE SHOEBOX``). Non-owning;
+    /// PROCESS sets this only on holdout-eval frames.
+    class ProfileShoeboxCollector* shoebox_collector{nullptr};
+    /// PROCESS batch / frame index stamped onto captured records.
+    int shoebox_batch{0};
 };
 
 /// Learn peak-shaped standard profiles per detector region, then fit spots.

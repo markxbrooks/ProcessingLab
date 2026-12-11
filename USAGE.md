@@ -416,6 +416,7 @@ GO
 | ------- | ------- |
 | `SEPARATION x [y]` | Measurement-box size (mm). |
 | `PEAKHALF n` | Peak half-width (pixels); clamped to half `SEPARATION`. Without it the box is sized from the strong spots at the start of PROCESS. |
+| `GAPFIT ON [f]\|OFF` | Keep a peak box clipped by a module gap / DEFPIX mask when the unmasked fraction of the peak is at least `f` (default **0.5**), and measure it with the **profile** column only (`summation_invalid`). `OFF` (CONTROL default) is MOSFLM-strict: one masked peak pixel omits the slice. The `run` command injects `GAPFIT ON 0.5`. Not Lever A: stored `I` stays summation except for those clipped slices. |
 | `APERTURE ON\|OFF` | Aperture correction (default ON): intensities are divided by the fraction of a spot's flux the measured peak box holds, measured on strong spots by distance from the rotation axis (spot tails along the rotation direction lengthen with it). The log's `APERTURE CORRECTION` line gives the fractions; 1.0 for compact spots (CCP4 insulin), about 0.5–0.7 on 76c1b. Not applied with `PEAKHALF`. |
 | `MINFRAC` | Drop reflections with `FRACTIONCALC` below this (default 0.5). |
 | `PARTIALSCALE ON\|OFF` | Scale `I`/`σ` by `1/FRACTIONCALC` (default ON). Applies only to the non-rocking branch; in rocking mode, where slices are summed by `sum_partial_slices`, it has no effect. |
@@ -426,6 +427,10 @@ GO
 | `POSTREFINE [PERIOD n] \| OFF` | Misset refine every *n* frames (default period 25). |
 | `WIDEN_EWALD ON\|OFF` | Widen Ewald with mosaic (PROCESS default OFF). |
 | `NMASKS nx ny` | Standard-profile detector bins. |
+| `PROFILE HOLDOUT ON\|OFF` | Leakage-free profile diagnosis: odd PROCESS blocks train (learn+fit as usual); even blocks **evaluate only** — fit from the frozen prior and do not pool that block’s learners. Writes `profile_fit.csv` with a `holdout_eval` column. Default **OFF**. Stored `I` stays summation unless `INTENSITY PROFILE`. |
+| `PROFILE SHOEBOX ON [N] [MARGIN m]` | Capture stratified peak boxes for residual-map diagnosis (`R = D − (B + kP)`). With `PROFILE HOLDOUT ON`, only eval blocks contribute (leakage-free). With HOLDOUT OFF, all frames contribute (short screen mode). Writes `profile_shoeboxes/index.csv` + `boxes.bin` (~`N` records, default 3000; prioritises 20–6 Å). `MARGIN` adds ±φ frames (default 2). Summation stays primary `I`. Analyse with `tools/headtohead/profile_residual.py [--deep]`. |
+| `PROFILE FLUXWEIGHT ON\|OFF` | Pool learners as Σ(od−bg)/Σvolume instead of an unweighted mean of unit-volume shapes. Default **OFF**. |
+| `PROFILE LEARNMIN <isigi>` | Minimum summation I/σ for a spot to enter the learned profile. PROCESS default **3**. Raising it drops weak noisy learners that can broaden the pooled shape. |
 
 ### Geometry refinement during PROCESS
 
@@ -796,3 +801,14 @@ Known matrix, no indexing (insulin-style):
 ./bin/ProcessingLab HKLOUT /tmp/out.mtz --image insulin_1_001.img \
   processing-lab/testdata/images/known_indexed/cpp_process.in
 ```
+
+## MCP adapter (read-only diagnostics)
+
+`processing-lab/tools/pl_mcp/` is a local stdio MCP server for Cursor (and
+other MCP hosts). It wraps `tools/headtohead` scripts — `list_runs`,
+`summarize_profile_holdout`, `summarize_profile_residuals`,
+`compare_to_baseline` — without launching PROCESS or writing the frozen
+PROFILE HOLDOUT end-gate (`processing_20261206_205443` by default).
+
+Project wiring: `.cursor/mcp.json` → `run_server.sh`. Details and env vars:
+`processing-lab/tools/pl_mcp/README.md`.

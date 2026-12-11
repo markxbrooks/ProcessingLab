@@ -351,5 +351,91 @@ int main() {
         CHECK_MSG(rp > 0.85 && rp < 1.15, "strong profile σ/sd " + mosflm_test::fmt(rp));
     }
 
+    // Masked/overloaded voxels: 3D intensity uses ΣP over valid voxels only
+    // (unlike historical 2D, which mixed full-box pr3 with valid-only ΣP²).
+    // Masking half the peak must not *inflate* IPR above the unmasked fit.
+    {
+        Profile3dSettings sp = s3;
+        sp.use_phi_bg = false;
+        sp.min_learners = 1000000;  // force Gaussian seed profile
+        const int peak_half = 3;
+        const int nphi = 5;
+        const int cphi = nphi / 2;
+        double psum = 0.0;
+        for (int iphi = 0; iphi < nphi; ++iphi) {
+            for (int dr = -peak_half; dr <= peak_half; ++dr) {
+                for (int dc = -peak_half; dc <= peak_half; ++dc) {
+                    psum += gaussian3(dc, dr, iphi - cphi, 1.2, 0.8);
+                }
+            }
+        }
+        auto fill = [&](Shoebox& box, bool mask_half) {
+            const int outer = box.outer_half;
+            for (int iphi = 0; iphi < nphi; ++iphi) {
+                for (int dr = -outer; dr <= outer; ++dr) {
+                    for (int dc = -outer; dc <= outer; ++dc) {
+                        double m = 2.0;
+                        if (std::abs(dc) <= peak_half &&
+                            std::abs(dr) <= peak_half) {
+                            m += 5000.0 *
+                                 gaussian3(dc, dr, iphi - cphi, 1.2, 0.8) /
+                                 psum;
+                        }
+                        box.pixels[box.index(iphi, dr, dc)] =
+                            static_cast<std::int32_t>(std::lround(m));
+                        if (mask_half && std::abs(dc) <= peak_half &&
+                            std::abs(dr) <= peak_half && dc > 0) {
+                            box.valid[box.index(iphi, dr, dc)] = 0;
+                        }
+                    }
+                }
+            }
+        };
+        std::vector<Shoebox> clean;
+        std::vector<Shoebox> masked;
+        for (int n = 0; n < 40; ++n) {
+            auto b0 = make_empty_box(peak_half, 2, nphi);
+            fill(b0, false);
+            clean.push_back(b0);
+            auto b1 = make_empty_box(peak_half, 2, nphi);
+            fill(b1, true);
+            masked.push_back(std::move(b1));
+        }
+        const auto oc = Profile3dFitter{}.fit(clean, det, iset, sp);
+        const auto om = Profile3dFitter{}.fit(masked, det, iset, sp);
+        double mean_c = 0.0;
+        double mean_m = 0.0;
+        int nc = 0;
+        int nm = 0;
+        for (const auto& o : oc) {
+            if (o.profile_ok) {
+                mean_c += o.profile_intensity;
+                ++nc;
+            }
+        }
+        for (const auto& o : om) {
+            if (o.profile_ok) {
+                mean_m += o.profile_intensity;
+                ++nm;
+            }
+        }
+        CHECK(nc > 30);
+        CHECK(nm > 30);
+        mean_c /= static_cast<double>(nc);
+        mean_m /= static_cast<double>(nm);
+        // Valid-only ΣP must not let masking inflate intensity above clean.
+        CHECK_MSG(
+            mean_m < mean_c * 1.05,
+            "masked IPR " + mosflm_test::fmt(mean_m) + " vs clean " +
+                mosflm_test::fmt(mean_c)
+        );
+        // And should still recover a substantial fraction of the signal.
+        CHECK_MSG(
+            mean_m > mean_c * 0.35,
+            "masked IPR collapsed: " + mosflm_test::fmt(mean_m) + " vs " +
+                mosflm_test::fmt(mean_c)
+        );
+    }
+
     return mosflm_test::finish("profile3d");
 }

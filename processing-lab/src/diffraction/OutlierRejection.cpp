@@ -83,6 +83,53 @@ OutlierRejectionResult reject_symmetry_outliers(
     double max_z = 0.0;
     bool any_z = false;
 
+    // Symmetric pair screen: |I1 − I2| / √(σ1² + σ2²). Used for groups that
+    // arrive with size 2, and for the residual pair left when iterative LOO
+    // stops at n_alive < min_group_size (thaumatin soft-CC½: ASU (3,1,1) had
+    // 25 mates, LOO flagged 23, and the surviving GAPFIT doublet at z≈10.6
+    // bypassed the size==2 branch because that branch only saw the initial
+    // size).
+    const auto screen_alive_pair =
+        [&](const std::vector<Member>& members, const std::vector<char>* alive) {
+            if (!settings.screen_pairs) {
+                return;
+            }
+            std::array<std::size_t, 2> idx{};
+            std::size_t n = 0;
+            for (std::size_t j = 0; j < members.size(); ++j) {
+                if (alive != nullptr && !(*alive)[j]) {
+                    continue;
+                }
+                if (n < 2) {
+                    idx[n] = j;
+                }
+                ++n;
+            }
+            if (n != 2) {
+                return;
+            }
+            ++out.n_groups_pairs;
+            const Member& a = members[idx[0]];
+            const Member& b = members[idx[1]];
+            const double denom = std::sqrt(a.sigma * a.sigma + b.sigma * b.sigma);
+            if (!(denom > 0.0)) {
+                return;
+            }
+            const double z = std::fabs(a.intensity - b.intensity) / denom;
+            if (!std::isfinite(z) || z <= settings.z_cut) {
+                return;
+            }
+            for (std::size_t k = 0; k < 2; ++k) {
+                reflections[members[idx[k]].index].flag |= kIbadSymmetryOutlier;
+                ++out.n_rejected;
+                ++out.n_rejected_pairs;
+            }
+            if (!any_z || z > max_z) {
+                max_z = z;
+                any_z = true;
+            }
+        };
+
     for (auto& [hkl, members] : groups) {
         (void) hkl;
         // Multiplicity 2: leave-one-out degenerates (the "mean" of the other
@@ -91,30 +138,7 @@ OutlierRejectionResult reject_symmetry_outliers(
         // against each other instead and flag them together, since nothing in
         // the group says which one is wrong.
         if (members.size() == 2) {
-            if (!settings.screen_pairs) {
-                continue;
-            }
-            ++out.n_groups_pairs;
-            const double s0 = members[0].sigma;
-            const double s1 = members[1].sigma;
-            const double denom = std::sqrt(s0 * s0 + s1 * s1);
-            if (!(denom > 0.0)) {
-                continue;
-            }
-            const double z =
-                std::fabs(members[0].intensity - members[1].intensity) / denom;
-            if (!std::isfinite(z) || z <= settings.z_cut) {
-                continue;
-            }
-            for (const auto& m : members) {
-                reflections[m.index].flag |= kIbadSymmetryOutlier;
-                ++out.n_rejected;
-                ++out.n_rejected_pairs;
-            }
-            if (!any_z || z > max_z) {
-                max_z = z;
-                any_z = true;
-            }
+            screen_alive_pair(members, nullptr);
             continue;
         }
         if (members.size() < settings.min_group_size) {
@@ -192,6 +216,12 @@ OutlierRejectionResult reject_symmetry_outliers(
                 max_z = worst_z;
                 any_z = true;
             }
+        }
+        // Residual pair after LOO: same irreconcilable-doublet screen as the
+        // initial size==2 branch. Without this, LOO can peel a large group
+        // down to two discordant survivors that never face the pair test.
+        if (n_alive == 2) {
+            screen_alive_pair(members, &alive);
         }
     }
 
