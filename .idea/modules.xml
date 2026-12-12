@@ -3,6 +3,8 @@
   <component name="ProjectModuleManager">
     <modules>
       <module fileurl="file://$PROJECT_DIR$/.idea/ProcessingLab.iml" filepath="$PROJECT_DIR$/.idea/ProcessingLab.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/gemmi.iml" filepath="$PROJECT_DIR$/.idea/gemmi.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/gemmi@1.iml" filepath="$PROJECT_DIR$/.idea/gemmi@1.iml" />
     </modules>
   </component>
 </project>
