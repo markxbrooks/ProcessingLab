@@ -547,6 +547,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_rotation_lp PRIVATE processinglab_geometry)
     add_test(NAME rotation_lp COMMAND test_rotation_lp)
 
+    add_executable(test_detector_inverse
+        tests/unit/test_detector_inverse.cpp
+    )
+    target_link_libraries(test_detector_inverse PRIVATE processinglab_geometry)
+    add_test(NAME detector_inverse COMMAND test_detector_inverse)
+
     add_executable(test_positional_refinement
         tests/unit/test_positional_refinement.cpp
     )
