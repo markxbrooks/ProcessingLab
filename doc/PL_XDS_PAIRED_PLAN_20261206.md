@@ -762,3 +762,104 @@ next step is not a bigger sigma_D coefficient but a **measured** outer-tile
 box: the strong-spot population that builds the map stops at low resolution,
 and no model of divergence recovers what it does not sample. A finer grid
 than 5x5 would not help either -- it would subdivide the same 1797 spots.
+
+## 14. Bounded batches: implemented, measured, reverted
+
+A parallelism design review proposed bounding work in flight independently of
+the post-refinement period, on the premise that the OpenMP loop "allocates an
+outcome slot per frame in the whole scan and retains each frame's
+`ProcessResult` until the parallel loop completes", and judged this "low risk
+to the numerical path".
+
+Both halves of that turned out to need qualification. The second is addressed
+in 14.1, the first — the part that killed the change — in 14.3.
+
+### 14.1 The numerical risk the review missed
+
+`chunk_size` is `want_periodic_postref ? max(1, postrefine_period)
+: (last - first + 1)`, so the whole-scan chunk arises precisely when
+post-refinement is OFF. In that mode the pre-pass that seeds `profile_prior`
+is skipped (it is gated `if (multi && want_periodic_postref)`), so
+`pool_profiles` runs exactly once, after every frame is integrated, and
+`profile_prior` is null for every frame.
+
+Split the scan into batches naively and `pool_profiles` fires per batch,
+seeding a prior that later batches fit against. **The intensities change.**
+Bounded batching is therefore not a free refactor: it requires decoupling
+memory batching from profile pooling.
+
+The implementation did decouple them — `accumulate_profiles` per batch in
+frame order, `commit_profiles` only at the true chunk end, prior added last,
+preserving the floating-point add order of `ProfileAccumulator::add`. It
+worked: output was byte-identical at both 300 and 1200 frames.
+
+### 14.2 The measurement
+
+`POSTREFINE OFF`, same input deck, peak RSS from `/usr/bin/time -l`:
+
+| frames | baseline | bounded (`batch=40`) | delta | md5 |
+|--------|----------|----------------------|-------|-----|
+| 300    | 2.94 GB  | 3.15 GB              | +0.21 | identical (`ade1361e...`) |
+| 1200   | 4.39 GB  | 4.51 GB              | +0.12 | identical (`72fc2cc7...`) |
+
+Peak memory went **up** at both lengths. The growth slope is unchanged:
+baseline +1.45 GB over 900 extra frames, bounded +1.36 GB — ~1.5 MB/frame
+either way. `ctest` 91/91.
+
+### 14.3 Why it cannot work, and where the memory actually is
+
+`append_process_result` (ControlSession.cpp:2018) moves every frame's payload
+into a single accumulator that outlives the parallel loop:
+
+```cpp
+acc.predictions.insert(acc.predictions.end(), move_iterator(one.predictions...));
+acc.integrated.insert(...);
+acc.meas_observations.insert(...);
+acc.profile_observations.insert(...);
+acc.mtz_reflections.insert(...);
+acc.mosflm_reflections.insert(...);
+```
+
+The review's premise is accurate — the outcomes vector does span the scan —
+but irrelevant. The serial consumer moves the payload *out* of each outcome
+into `acc`, which is retained until PROCESS ends regardless of batch size.
+Bounding work in flight frees the outcome shells earlier; the 2.26 MB/frame
+has already migrated somewhere unbounded. The extra batch bookkeeping is
+pure cost.
+
+Per-frame retained payload (from a `sizeof` probe and sweep counters, 3708
+predictions / 605 integrated per frame): `profile_observations` 869 KB,
+`profile_learned` 556 KB, `meas_observations` 521 KB, `predictions` 261 KB,
+rest 109 KB = **2.26 MB/frame**, i.e. 0.66 GB at 300 frames, 2.65 GB at 1200,
+**5.30 GB at 2400**. That projection is real; it simply does not live in the
+outcomes vector.
+
+**Do not redo this.** Batching the parallel loop cannot bound PROCESS memory
+while `append_process_result` concatenates into a scan-lifetime accumulator.
+Reverted; patch preserved outside the tree.
+
+### 14.4 What would actually bound it
+
+Spilling `acc` to disk per batch and reloading on demand. This is a much
+larger change than the loop refactor: CORRECT consumes the full
+`meas_observations` and `profile_observations` lists for scaling and the
+error model, so it needs a real spill-and-reload path. Worth doing only if
+2400-frame runs with post-refinement disabled become a routine mode — the
+shipped configuration chunks at 25 and peaks near 0.06 GB of outcomes, and
+even the 1200-frame `POSTREFINE OFF` baseline measured here sat at 4.39 GB
+of 16 GB physical, nowhere near failing.
+
+### 14.5 Review items already settled elsewhere
+
+- *Pipeline image reads / per-worker file handles* — the per-frame `H5Fopen`
+  removal was built and A/B tested; +3.8% at t = 1.34, below the bar. See
+  12.4. The locked section is dominated by `read_raw_frame`, not the open.
+- *Stage timings and a scaling report* — measured in 12.1. PROCESS is already
+  parallel (`NPROC` 1..10 → speedup 1.00..5.25), and efficiency collapses at
+  6 threads, the performance-core count on this machine.
+- *Keep frame order and refinement boundaries stable* — already the case; the
+  bounded-batch implementation preserved it and still lost.
+
+Unaddressed: cancellation on failure (review item 4). A frame error is
+recorded and the rest of the chunk still runs before the serial consumer
+throws.
