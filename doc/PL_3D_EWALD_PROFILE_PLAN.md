@@ -394,6 +394,12 @@ which is the part worth remembering.
    positional residual) moves ahead of Stage C.** Stage B.2 was meant to
    decide whether that reordering was required; §8.5 shows it is, though for
    only part of the reason given here.
+
+   **Weakened by §8.5b in the rotation direction only.** The phi offset is
+   flat at 0.18 frames, so there is no rotation-direction positional error for
+   a 3D profile to absorb. The in-plane residual (0.32 -> 0.98 px) was
+   measured independently of this probe and is untouched by it, so Lever 4
+   still stands -- but the case for it no longer rests on `eps3`.
 2. **The premise is confirmed where it was testable.** Flat `eps3` across the
    inner 20 degrees and the inverted `SIGMA_PHI` tile pattern are both
    positive results, and neither was available before this probe.
@@ -402,6 +408,11 @@ which is the part worth remembering.
    against 1.84), but a 2.4x ramp is not a reflection-invariant shape, so
    **Stage D (retiring `PROFILE WIDTHNORM`) is not available** on this
    evidence; the radial transform is still doing work `eps`-space does not.
+
+   **Superseded by §8.5b.** These are pooled numbers, and the equivalent
+   pooled `eps3` ramp turned out to be population mix. Stratifying
+   `eps1`/`eps2` by I/sigma is the same one-key change and must be done before
+   Stage D is ruled out either way.
 4. **§7's first failure condition is partly met**, and the plan says what to
    do about it: do not patch per-2theta widths into `eps`-space. Fix the
    geometry first, then re-measure.
@@ -457,8 +468,12 @@ the implementation's own check.
 
 **§8.3's prediction fails.** It said the ramp would sit entirely in the offset
 term with `obs` flat. Both ramp: `obs` **2.49x** (0.0581 -> 0.1446) and `off`
-**4.97x** (0.0221 -> 0.1098). Partitioning the *variance* growth between the
-inner and outer bin: **60% is rocking width, 40% is prediction error.**
+**4.97x** (0.0221 -> 0.1098).
+
+**Both of those pooled ramps turned out to be artefacts.** §8.5b, below, is
+the controlling result: once each reflection's own I/sigma is held fixed,
+neither ramps. Read the pooled table above as a record of the measurement, not
+as a result.
 
 **The selection-bias worry is cleared, quantitatively.** A centroid needs two
 slices and a broader reflection is likelier to reach two, so the `n >= 2`
@@ -472,55 +487,88 @@ ramp. The low-2theta gap is most likely the boxcar subtraction over-correcting
 a two-point variance, which matters where the frame width dominates the
 rocking width and stops mattering once the reflection is broad.
 
-So **the outer-shell rocking broadening is real, not an artefact of which
-reflections carry a centroid.**
+So the pooled ramps are not an artefact of *which* reflections carry a
+centroid. They are an artefact of *how noisy* those reflections are, which is
+a different thing and needs the stratification below to see.
 
-**The geometry term is real and large too.** At `zeta ~ 0.9` an `off` of
-0.1098 degrees is `dphi ~ 0.122`, which against 0.15-degree frames is **the
-predicted phi wrong by about four fifths of a frame at the detector edge**,
-against a sixth of a frame at low angle. That is the rotation-direction
-counterpart of the in-plane 0.32 -> 0.98 px residual, and it is enough on its
-own to keep Lever 4 ahead of Stage C.
-
-#### §8.5b The I/sigma-stratified split, and why the numbers above are too big
+#### §8.5b The I/sigma-stratified split: there is almost no ramp
 
 `obs` and `off` are both derived from the same intensity-weighted centroid,
 and **noise inflates a second moment**: `sigma^2_measured = sigma^2_true +
 sigma^2_noise`. Outer-shell reflections are weak, so some of both ramps is
-centroid noise rather than physics or geometry. That the two ramp *together*
-is consistent with a shared noise term as much as with two real effects.
+centroid noise rather than physics or geometry. The test is one more
+aggregation key on the existing `Rock` map: the reflection's own
+`I/sigma = w / sqrt(sum sigma_i^2)`, in three classes (lo < 8, mid 8-25,
+hi >= 25). Full sweep, 2400 frames.
 
-The test is one more aggregation key on the existing `Rock` map: the
-reflection's own `I/sigma = w / sqrt(sum sigma_i^2)`, in three classes
-(lo < 8, mid 8-25, hi >= 25). **12-frame shakedown; the 2400-frame sweep was
-still running when this was written, so the amplitudes below are provisional
-and the counts in the `hi` class are 2 to 45 reflections per bin.**
+| 2theta | obs lo | obs mid | obs hi | off lo | off mid | off hi | n lo | n mid | n hi |
+|---|---|---|---|---|---|---|---|---|---|
+| 0-4 | 0.0890 | 0.0587 | 0.0578 | 0.0513 | 0.0225 | 0.0218 | 148 | 361 | 370 |
+| 4-8 | 0.0771 | 0.0614 | 0.0565 | 0.0451 | 0.0237 | 0.0237 | 2396 | 4913 | 1895 |
+| 8-12 | 0.0759 | 0.0620 | 0.0552 | 0.0419 | 0.0238 | 0.0251 | 6020 | 14890 | 2665 |
+| 12-16 | 0.0782 | 0.0624 | 0.0566 | 0.0423 | 0.0242 | 0.0257 | 10614 | 29025 | 6545 |
+| 16-20 | 0.0779 | 0.0629 | 0.0542 | 0.0397 | 0.0246 | 0.0270 | 31744 | 41578 | 2212 |
+| 20-24 | 0.0778 | 0.0615 | 0.0479 | 0.0388 | 0.0252 | 0.0266 | 69708 | 30312 | 287 |
+| 24-28 | 0.0793 | 0.0601 | 0.0391 | 0.0414 | 0.0252 | 0.0259 | 104574 | 20120 | 42 |
+| 28-32 | 0.0827 | 0.0557 | 0.0363 | 0.0476 | 0.0248 | 0.0188 | 133987 | 5395 | 6 |
+| 32-36 | 0.0935 | 0.0543 | - | 0.0615 | 0.0290 | - | 131519 | 430 | 0 |
+| 36-40 | 0.1140 | 0.0311 | - | 0.0825 | 0.0290 | - | 107670 | 6 | 1 |
+| 40-44 | 0.1345 | - | - | 0.1005 | - | - | 51129 | 0 | 0 |
+| 44-48 | 0.1446 | - | - | 0.1098 | - | - | 12924 | 0 | 0 |
 
-| 2theta | obs lo | obs mid | obs hi | off lo | off mid | off hi |
-|---|---|---|---|---|---|---|
-| 8-12 | 0.0721 | 0.0690 | 0.0587 | 0.0974 | 0.0389 | 0.0279 |
-| 12-16 | 0.0789 | 0.0715 | 0.0633 | 0.0856 | 0.0418 | 0.0236 |
-| 16-20 | 0.0769 | 0.0685 | 0.0438 | 0.0646 | 0.0346 | 0.0154 |
-| 20-24 | 0.0753 | 0.0657 | 0.0338 | 0.0526 | 0.0250 | 0.0165 |
+The `hi` cell at 36-40 holds one reflection and is noise; the `mid` cells
+beyond 32-36 hold 430 and 6. Read the classes only where they are populated.
 
-**Noise inflates both, and `off` far more than `obs`** -- a factor of 3-4 from
-the weak to the strong class at fixed 2theta, against roughly 1.2-2x for
-`obs`. At 16-20 degrees the strong class puts the prediction offset at 0.0154
-degrees where the pooled figure is 0.0268, so about **three quarters of the
-pooled variance in `off` is centroid noise** there.
+| | pooled | lo | mid | hi |
+|---|---|---|---|---|
+| `obs` ramp | **2.49x** | 1.91x (0-48) | **1.16x** (0-36) | 1.59x (0-32) |
+| `off` ramp | **4.97x** | 2.83x (0-48) | **1.29x** (0-36) | 1.44x (0-32) |
 
-**This probably makes §8.5's 60/40 partition and its "four fifths of a frame"
-headline both too large.** Within the weak class alone, `off` runs 0.0974 ->
-0.1134 from 8-12 to 44-48 degrees -- a **1.16x** ramp against the **4.97x** in
-the pooled table. If that survives the sweep, most of the pooled `off` ramp is
-*composition*: the low-angle bins are dominated by strong reflections with
-small offsets and the outer bins by weak ones with large offsets, so the
-pooled ramp tracks a changing mix rather than a changing geometry. The real
-geometry error would then be closer to the inner-shell strong-class value,
-~0.015-0.024 degrees, which is **a tenth of a frame, not four fifths**.
+**Hold I/sigma fixed and the ramp is gone.** In the `mid` class -- the
+best-populated class spanning the widest 2theta range, 116,000 reflections
+across nine bins -- `obs` is flat to **1.16x** and `off` to **1.29x**. The
+pooled 2.49x and 4.97x are **population mix**: the inner bins are dominated by
+strong reflections with small widths and small offsets, the outer bins by weak
+ones with large widths and large offsets, so the pooled columns track a
+changing mix rather than changing physics or geometry.
 
-Nothing above this subsection has been rewritten yet; it is corrected here
-rather than silently, and the sweep decides the final numbers.
+The `hi` class says the same thing more sharply: `obs` does not ramp *upward*
+at all there, it **falls**, 0.0578 -> 0.0363 across 0-32 degrees.
+
+#### What this retracts
+
+1. **§8.5's 60/40 partition of the ramp between rocking width and prediction
+   error is withdrawn.** There is no ramp to partition once I/sigma is held
+   fixed.
+2. **"Four fifths of a frame at the detector edge" is withdrawn, and it was
+   wrong by about a factor of four.** The `mid` class puts the prediction
+   offset at a flat 0.0248 degrees, which at `zeta ~ 0.9` is `dphi ~ 0.0275`
+   -- **0.18 frames**, not 0.81. The figure came from the `lo` class leaking
+   into the pooled outer bins.
+3. **§8.3's geometry hypothesis is wrong twice over.** Not only is the ramp
+   not all geometry, there is barely a ramp, and the rotation-direction
+   prediction offset is flat across the detector.
+
+The lo-class residual ramp (`obs` 0.079 -> 0.145 beyond 28 degrees) is
+consistent with pure noise: with a true width near the `hi`-class 0.055, the
+implied noise term at 44-48 degrees is 0.134 degrees, which is what a centroid
+from I/sigma ~ 1 slices should contribute. Within-class composition also
+shifts -- `lo` at 44-48 is far weaker than `lo` at 8-12 -- so even that
+residual is not evidence of physics.
+
+#### What this means for the premise
+
+**Kabsch's premise holds considerably better than §8.2 and §8.5 claimed.**
+`sigma(eps3)` is flat to 1.16x across 0-36 degrees at fixed I/sigma, not flat
+only across the inner 20. That is the single strongest result this plan has
+produced, and it was hidden by a mix effect.
+
+**It also puts §8.2's `eps1`/`eps2` conclusion in doubt.** Those 2.4x and 2.3x
+ramps are pooled numbers from the same population, measured the same way, and
+are now suspect for exactly the same reason. **§8.4 item 3 -- that Stage D is
+unavailable because `eps1`/`eps2` do not go flat -- cannot stand on the
+evidence as it is.** Stratifying the `eps1`/`eps2` moments by I/sigma is the
+same one-key change and should be done before Stage D is ruled out.
 
 #### A limit the data imposes, not the diagnostic
 
@@ -542,11 +590,13 @@ profile log, so a tail slice that picks up a quality flag drops out --
 truncating the rocking curve in the same direction as the original gate bug
 of §8.2.
 
-**Settled:** `sigma(eps3)` flat to 1.08x across the inner 20 degrees; the
-inverted `SIGMA_PHI` tile pattern; 3.38x -> 1.81x tile spread; and
-outer-shell rocking broadening that is not a centroid-selection artefact.
-**Under revision (§8.5b):** the amplitude of both ramps, and with it the
-60/40 partition and the ~0.8-frame prediction offset -- the stratified split
-says a large part of both is centroid noise and changing population mix.
-**Unreachable on this data:** any separation of noise from physics beyond
-~28 degrees, where no strong reflections exist.
+**Settled:** `sigma(eps3)` flat to **1.16x across 0-36 degrees** at fixed
+I/sigma; the inverted `SIGMA_PHI` tile pattern; 3.38x -> 1.81x tile spread;
+and a rotation-direction prediction offset that is **flat at 0.0248 degrees
+(0.18 frames)**, not ramping.
+**Withdrawn (§8.5b):** the 60/40 partition, the ~0.8-frame offset, and §8.3's
+geometry hypothesis -- the pooled ramps were population mix, not physics.
+**Now in doubt:** §8.2's `eps1`/`eps2` ramps and the §8.4 item 3 conclusion
+that rests on them, since they are pooled numbers from the same population.
+**Unreachable on this data:** any statement about 2theta beyond ~36 degrees at
+fixed I/sigma, because no strong reflections exist there to hold fixed.
