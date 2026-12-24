@@ -490,5 +490,142 @@ int main() {
         std::filesystem::remove_all(tmp);
     }
 
+    // ---------------------------------------------------------------
+    // Stage C: eps3 slabs (doc/PL_3D_EWALD_PROFILE_PLAN.md).
+    //
+    // A slice's shape depends on where in the rocking curve its frame cuts
+    // the reflection. Plant learners whose width differs by rocking
+    // position, then check that slabbing the profile along eps3 fits a
+    // wing slice with the wing shape instead of a pooled average.
+    {
+        DiffractionImage im;
+        im.metadata.width = 128;
+        im.metadata.height = 128;
+        im.metadata.pixel_size_x_mm = 0.1;
+        im.metadata.pixel_size_y_mm = 0.1;
+        im.pixels.assign(128u * 128u, 50);
+
+        DetectorGeometry d4;
+        d4.nfast = 128;
+        d4.nslow = 128;
+        d4.pixel_size_x_mm = 0.1;
+        d4.pixel_size_y_mm = 0.1;
+        d4.distance_mm = 100.0;
+        d4.wavelength_A = 1.0;
+
+        // One frame, so every reflection on it shares phi_mid; each
+        // reflection's own phi_calc then decides its slab.
+        IntegrationSettings is4;
+        is4.apply_lp = false;
+
+        StandardProfileSettings p4;
+        p4.box.separation_x_mm = 1.0;
+        p4.box.separation_y_mm = 1.0;
+        p4.box.peak_half_px = 3;
+        p4.box.bg_rim_px = 2;
+        p4.box.mark_overlaps = false;
+        p4.learn_min_isigi = 3.0;
+        p4.min_learners = 4;
+        p4.prefer_profile = true;
+        p4.n_bins_x = 1;
+        p4.n_bins_y = 1;
+        p4.oversample = 1;  // keeps min_fine at min_learners
+        p4.scan_phi_start_deg = 0.0;
+        p4.scan_phi_end_deg = 0.1;
+        // Spindle along +x with the spot near the beam gives zeta ~ 1, so
+        // eps3 ~ phi_mid - phi_calc and the slab follows phi_calc directly.
+        p4.spindle_ay = 0.0;
+        p4.spindle_az = 0.0;
+        p4.eps3_slab_deg = 0.10;
+
+        std::vector<PredictedReflection> p4r;
+        // Narrow learners at the curve centre (eps3 ~ 0), broad learners one
+        // slab out (eps3 ~ -0.1), planted on a grid so they do not overlap.
+        int col = 12;
+        auto add4 = [&](double sig, double phi_calc) {
+            PredictedReflection p;
+            p.h = col;
+            p.k = 0;
+            p.l = 0;
+            const int row = 20 + 14 * ((col - 12) / 100);
+            plant_gaussian(im, col, row, sig, 500.0);
+            p.x_mm = (col - 64) * 0.1;
+            p.y_mm = (row - 64) * 0.1;
+            p.phi_calc_deg = phi_calc;
+            p4r.push_back(p);
+            col += 12;
+            return static_cast<int>(p4r.size()) - 1;
+        };
+        for (int i = 0; i < 5; ++i) {
+            add4(1.1, 0.05);  // eps3 = 0.00 -> centre slab
+        }
+        std::vector<int> wing;
+        for (int i = 0; i < 5; ++i) {
+            wing.push_back(add4(2.2, 0.15));  // eps3 = -0.10 -> next slab
+        }
+
+        const IntegrationRequest r4{im, d4, p4r, is4};
+
+        StandardProfileSettings p_off = p4;
+        p_off.eps3_slabs = 1;
+        const auto off4 = StandardProfileFitter{}.fit(r4, p_off);
+
+        StandardProfileSettings p_on = p4;
+        p_on.eps3_slabs = 3;
+        const auto on4 = StandardProfileFitter{}.fit(r4, p_on);
+
+        CHECK_EQ(off4.size(), on4.size());
+        CHECK_EQ(off4.size(), p4r.size());
+
+        // 1. One slab must reduce exactly to the unslabbed profile.
+        StandardProfileSettings p_one = p4;
+        p_one.eps3_slabs = 1;
+        const auto one4 = StandardProfileFitter{}.fit(r4, p_one);
+        for (std::size_t i = 0; i < off4.size(); ++i) {
+            CHECK_CLOSE(one4[i].profile_intensity, off4[i].profile_intensity,
+                        1e-12);
+        }
+
+        // 2. Slabbing must actually change the wing slices. Pooled over both
+        //    widths the shape is intermediate, so the broad wing spots are
+        //    fitted with a too-narrow profile without slabs.
+        bool any_changed = false;
+        for (const int i : wing) {
+            const auto ui = static_cast<std::size_t>(i);
+            if (off4[ui].profile_ok && on4[ui].profile_ok &&
+                std::fabs(on4[ui].profile_intensity -
+                          off4[ui].profile_intensity) > 1e-9) {
+                any_changed = true;
+            }
+        }
+        CHECK_MSG(any_changed, "eps3 slabs did not change any wing slice");
+
+        // 3. The summation column must be untouched: Stage C is profile-only.
+        for (std::size_t i = 0; i < off4.size(); ++i) {
+            CHECK_CLOSE(on4[i].summation_intensity,
+                        off4[i].summation_intensity, 1e-12);
+            CHECK_CLOSE(on4[i].summation_sigma, off4[i].summation_sigma,
+                        1e-12);
+        }
+
+        // 4. A slice whose eps3 falls outside the slab range must fall back
+        //    to the collapsed profile rather than onto an edge slab.
+        //
+        //    Shrinking the slab width alone does not do it: the centre group
+        //    has eps3 = 0 and so lands in the middle slab however narrow it
+        //    is. The frame has to be moved away from both phi_calc values,
+        //    which nothing but eps3 depends on.
+        StandardProfileSettings p_narrow = p4;
+        p_narrow.eps3_slabs = 3;
+        p_narrow.eps3_slab_deg = 0.01;
+        p_narrow.scan_phi_start_deg = 10.0;
+        p_narrow.scan_phi_end_deg = 10.1;  // eps3 ~ 10 and 9.9: far outside
+        const auto out4 = StandardProfileFitter{}.fit(r4, p_narrow);
+        for (std::size_t i = 0; i < off4.size(); ++i) {
+            CHECK_CLOSE(out4[i].profile_intensity, off4[i].profile_intensity,
+                        1e-12);
+        }
+    }
+
     return mosflm_test::finish("standard_profile");
 }

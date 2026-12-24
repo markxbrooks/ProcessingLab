@@ -1,5 +1,8 @@
 #include "mosflm/diffraction/StandardProfile.hpp"
 
+#include "mosflm/geometry/LabFrame.hpp"
+#include "mosflm/geometry/ReflectionFrame.hpp"
+
 #include "mosflm/diffraction/LpCorrection.hpp"
 #include "mosflm/diffraction/ProfileShoebox.hpp"
 #include "mosflm/geometry/LabFrame.hpp"
@@ -195,8 +198,17 @@ void ProfileAccumulator::add(const ProfileAccumulator& other) {
         other.radial_frame != radial_frame ||
         other.flux_weighted != flux_weighted ||
         other.region_sum.size() != region_sum.size() ||
+        other.eps3_slabs != eps3_slabs ||
+        other.slab_sum.size() != slab_sum.size() ||
         other.global_sum.size() != global_sum.size()) {
         return;
+    }
+    for (std::size_t k = 0; k < slab_sum.size(); ++k) {
+        slab_sum[k] += other.slab_sum[k];
+        slab_w[k] += other.slab_w[k];
+    }
+    for (std::size_t k = 0; k < slab_n.size(); ++k) {
+        slab_n[k] += other.slab_n[k];
     }
     for (std::size_t k = 0; k < region_sum.size(); ++k) {
         region_sum[k] += other.region_sum[k];
@@ -324,6 +336,19 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     std::vector<int> ring(static_cast<std::size_t>(n));
     std::vector<int> ring_idx(static_cast<std::size_t>(n));
     const int n_slots = n_regions + kRings;
+
+    // Stage C: the eps3 slab each slice falls in; -1 means "outside the
+    // range, use the collapsed profile". The slab arrays carry one extra
+    // slot past n_slots for the global profile.
+    const int n_slabs = std::max(1, settings.eps3_slabs);
+    const double eps3_slab = settings.eps3_slab_deg;
+    const int n_slab_slots = n_slots + 1;
+    const int global_slab_slot = n_slots;
+    const Eigen::Vector3d spindle =
+        spindle_axis_unit(settings.spindle_ay, settings.spindle_az);
+    const double phi_mid =
+        0.5 * (settings.scan_phi_start_deg + settings.scan_phi_end_deg);
+    std::vector<int> slab(static_cast<std::size_t>(n), -1);
     for (int i = 0; i < n; ++i) {
         const auto ui = static_cast<std::size_t>(i);
         double xc = 0.0;
@@ -357,6 +382,28 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         const double tth = detector.two_theta_deg(predictions[ui].x_mm, predictions[ui].y_mm);
         ring_idx[ui] = std::clamp(static_cast<int>(tth / 8.0), 0, kRings - 1);
         ring[ui] = n_regions + ring_idx[ui];
+        if (n_slabs > 1) {
+            // eps3 = zeta * (phi_mid - phi_calc): where on its own rocking
+            // curve this frame cuts the reflection, in the coordinate §8.5b
+            // measured flat. Slices outside the slab range (|eps3| beyond
+            // ~1.9 sigma) keep slab -1 and are fitted with the collapsed
+            // profile, which is the pre-Stage-C behaviour.
+            const double phic = predictions[ui].phi_calc_deg;
+            if (std::isfinite(phic) && eps3_slab > 0.0) {
+                const ReflectionFrame rf = reflection_frame(
+                    detector, spindle, predictions[ui].x_mm, predictions[ui].y_mm
+                );
+                if (rf.ok && rf.zeta > 1e-6) {
+                    const double eps3 = rf.zeta * (phi_mid - phic);
+                    const int k = static_cast<int>(
+                        std::lround(eps3 / eps3_slab)
+                    ) + n_slabs / 2;
+                    if (k >= 0 && k < n_slabs) {
+                        slab[ui] = k;
+                    }
+                }
+            }
+        }
     }
 
     const double sep_x_px =
@@ -423,7 +470,20 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
     std::vector<double> global_sum(nf, 0.0);
     std::vector<double> global_w(nf, 0.0);
     int global_nlearn = 0;
+    const std::size_t slab_cells =
+        n_slabs > 1 ? static_cast<std::size_t>(n_slab_slots) *
+                          static_cast<std::size_t>(n_slabs) * nf
+                    : 0;
+    std::vector<double> slab_sum(slab_cells, 0.0);
+    std::vector<double> slab_w(slab_cells, 0.0);
+    std::vector<int> slab_nlearn(
+        n_slabs > 1 ? static_cast<std::size_t>(n_slab_slots) *
+                          static_cast<std::size_t>(n_slabs)
+                    : 0,
+        0
+    );
 
+    constexpr std::size_t kNoSlab = static_cast<std::size_t>(-1);
     std::vector<double> local(static_cast<std::size_t>(np), 0.0);
     for (int i = 0; i < n; ++i) {
         const auto ui = static_cast<std::size_t>(i);
@@ -457,6 +517,18 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         }
         const std::size_t base = static_cast<std::size_t>(region[ui]) * nf;
         const std::size_t rbase = static_cast<std::size_t>(ring[ui]) * nf;
+        const auto slab_base = [&](int slot) {
+            return (static_cast<std::size_t>(slot) *
+                        static_cast<std::size_t>(n_slabs) +
+                    static_cast<std::size_t>(slab[ui])) *
+                   nf;
+        };
+        const std::size_t sbase =
+            slab[ui] >= 0 ? slab_base(region[ui]) : kNoSlab;
+        const std::size_t sbase_ring =
+            slab[ui] >= 0 ? slab_base(ring[ui]) : kNoSlab;
+        const std::size_t sbase_glob =
+            slab[ui] >= 0 ? slab_base(global_slab_slot) : kNoSlab;
         for (int dr = -peak_half; dr <= peak_half; ++dr) {
             for (int dc = -peak_half; dc <= peak_half; ++dc) {
                 // Normalising the offsets shrinks a broad spot's footprint
@@ -507,6 +579,14 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
                         region_w[rbase + k] += wt * wnorm;
                         global_sum[k] += wt * v;
                         global_w[k] += wt * wnorm;
+                        if (sbase != kNoSlab) {
+                            slab_sum[sbase + k] += wt * v;
+                            slab_w[sbase + k] += wt * wnorm;
+                            slab_sum[sbase_ring + k] += wt * v;
+                            slab_w[sbase_ring + k] += wt * wnorm;
+                            slab_sum[sbase_glob + k] += wt * v;
+                            slab_w[sbase_glob + k] += wt * wnorm;
+                        }
                     }
                 }
             }
@@ -514,6 +594,16 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         ++region_nlearn[static_cast<std::size_t>(region[ui])];
         ++region_nlearn[static_cast<std::size_t>(ring[ui])];
         ++global_nlearn;
+        if (slab[ui] >= 0) {
+            const auto sn = [&](int slot) {
+                return static_cast<std::size_t>(slot) *
+                           static_cast<std::size_t>(n_slabs) +
+                       static_cast<std::size_t>(slab[ui]);
+            };
+            ++slab_nlearn[sn(region[ui])];
+            ++slab_nlearn[sn(ring[ui])];
+            ++slab_nlearn[sn(global_slab_slot)];
+        }
     }
 
     if (learned != nullptr) {
@@ -531,6 +621,10 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         learned->global_sum = global_sum;
         learned->global_w = global_w;
         learned->global_n = global_nlearn;
+        learned->eps3_slabs = n_slabs;
+        learned->slab_sum = slab_sum;
+        learned->slab_w = slab_w;
+        learned->slab_n = slab_nlearn;
     }
     // Pool learners from earlier frames (same peak size, sampling, tiling).
     if (const auto& prior = settings.prior;
@@ -553,6 +647,16 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
             global_w[k] += prior->global_w[k];
         }
         global_nlearn += prior->global_n;
+        if (n_slabs > 1 && prior->eps3_slabs == n_slabs &&
+            prior->slab_sum.size() == slab_sum.size()) {
+            for (std::size_t k = 0; k < slab_sum.size(); ++k) {
+                slab_sum[k] += prior->slab_sum[k];
+                slab_w[k] += prior->slab_w[k];
+            }
+            for (std::size_t k = 0; k < slab_nlearn.size(); ++k) {
+                slab_nlearn[k] += prior->slab_n[k];
+            }
+        }
     }
 
     // Oversampling needs ~S² more learners than an integer-pixel profile to
@@ -651,6 +755,36 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
                 off = static_cast<std::size_t>(best) * nf;
                 source = ProfileSource::NearestRing;
                 nlearn = region_nlearn[static_cast<std::size_t>(best)];
+            }
+        }
+        // Stage C: within the slot already chosen, prefer the shape learned
+        // at this slice's own point on the rocking curve. Slot *selection* is
+        // untouched, so a thin slab or an out-of-range slice falls back to
+        // exactly the pre-Stage-C profile rather than to a different tile.
+        if (n_slabs > 1 && slab[ui] >= 0 && source != ProfileSource::Seed) {
+            int slab_slot = global_slab_slot;
+            switch (source) {
+                case ProfileSource::Local:
+                    slab_slot = reg;
+                    break;
+                case ProfileSource::Ring:
+                    slab_slot = ring[ui];
+                    break;
+                case ProfileSource::NearestRing:
+                    slab_slot = static_cast<int>(off / nf);
+                    break;
+                default:
+                    slab_slot = global_slab_slot;
+                    break;
+            }
+            const auto sidx = static_cast<std::size_t>(slab_slot) *
+                                  static_cast<std::size_t>(n_slabs) +
+                              static_cast<std::size_t>(slab[ui]);
+            if (slab_nlearn[sidx] >= min_fine) {
+                psum = &slab_sum;
+                pw = &slab_w;
+                off = sidx * nf;
+                nlearn = slab_nlearn[sidx];
             }
         }
         obs.profile_source = source;

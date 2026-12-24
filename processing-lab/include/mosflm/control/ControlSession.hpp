@@ -277,6 +277,10 @@ struct ControlState {
     /// coordinates and print it per 2theta bin and detector tile. Diagnostic
     /// only; Stage B of ``doc/PL_3D_EWALD_PROFILE_PLAN.md``.
     bool eps_probe{false};
+    /// PROFILE EPS3: number of rocking-coordinate slabs the learned profile
+    /// is split into; 1 (default) is the pre-Stage-C single pooled shape.
+    int profile_eps3_slabs{1};
+    double profile_eps3_slab_deg{0.05};
     /// Peak half-width (px) measured from the strong spots at the start of
     /// PROCESS (MOSFLM/XDS-style); used when PEAKHALF is not set. 0 = none.
     int spot_peak_half_px{0};

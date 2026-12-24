@@ -744,6 +744,42 @@ void ControlSession::apply_keyword(
                 }
                 return;
             }
+            if (u0 == "EPS3" || u0 == "EPS3SLAB") {
+                // PROFILE EPS3 ON [nslabs] [width_deg] | OFF
+                //
+                // Stage C: split the learned profile along the rocking
+                // coordinate eps3 = zeta*(phi_mid - phi_calc), so a slice is
+                // fitted with the shape belonging to its own point on the
+                // rocking curve rather than a sweep-pooled average. See
+                // doc/PL_3D_EWALD_PROFILE_PLAN.md; eps3 and not phi because
+                // §8.5b measured the width flat in eps3 and spanning 3.38x
+                // tile to tile in phi.
+                if (args.size() >= 2 && upper(args[1]) == "OFF") {
+                    state_.profile_eps3_slabs = 1;
+                    return;
+                }
+                int slabs = 5;
+                if (args.size() >= 3) {
+                    slabs = require_int(args[2], "EPS3 slabs");
+                    if (slabs < 1 || slabs > 31 || slabs % 2 == 0) {
+                        throw std::invalid_argument(
+                            "PROFILE EPS3 slabs must be odd and in [1, 31]"
+                        );
+                    }
+                }
+                if (args.size() >= 4) {
+                    const double wdeg =
+                        require_double(args[3], "EPS3 slab width");
+                    if (!(wdeg > 0.0) || wdeg > 1.0) {
+                        throw std::invalid_argument(
+                            "PROFILE EPS3 slab width must be in (0, 1] deg"
+                        );
+                    }
+                    state_.profile_eps3_slab_deg = wdeg;
+                }
+                state_.profile_eps3_slabs = slabs;
+                return;
+            }
             if (u0 == "HOLDOUT") {
                 state_.profile_holdout =
                     args.size() < 2 || upper(args[1]) == "ON";
@@ -3142,6 +3178,12 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     profile.width_norm = state_.profile_width_norm;
     profile.radial_frame = state_.profile_radial_frame;
     profile.flux_weighted = state_.profile_flux_weight;
+    profile.eps3_slabs = state_.profile_eps3_slabs;
+    profile.eps3_slab_deg = state_.profile_eps3_slab_deg;
+    profile.spindle_ay = prediction.spindle_ay;
+    profile.spindle_az = prediction.spindle_az;
+    profile.scan_phi_start_deg = scan.phi_start_deg;
+    profile.scan_phi_end_deg = scan.phi_end_deg;
     if (state_.profile_width_norm) {
         profile.radial_sigma = state_.radial_sigma;
         profile.width_gamma = state_.profile_width_gamma;

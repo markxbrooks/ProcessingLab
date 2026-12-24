@@ -2,6 +2,7 @@
 
 #include "mosflm/diffraction/LpCorrection.hpp"
 #include "mosflm/geometry/LabFrame.hpp"
+#include "mosflm/geometry/ReflectionFrame.hpp"
 
 #include <algorithm>
 #include <ostream>
@@ -157,55 +158,6 @@ bool pack_rock_key(int h, int k, int l, double phi_calc, std::uint64_t& key) {
     return true;
 }
 
-/// Standard reflection coordinate system {e1, e2, e3} at the diffraction
-/// maximum (Kabsch); ``zeta`` is the obliquity |m2.e1| with unit e1, matching
-/// ReflectionPredictor.
-struct EpsFrame {
-    Eigen::Vector3d e1;
-    Eigen::Vector3d e2;
-    Eigen::Vector3d e3;
-    Eigen::Vector3d s;  ///< the diffracted beam at the maximum, |S| = 1/lambda
-    double zeta{0.0};
-    bool ok{false};
-};
-
-EpsFrame eps_frame(
-    const DetectorGeometry& det,
-    const Eigen::Vector3d& axis,
-    double x_mm,
-    double y_mm,
-    double lambda
-) {
-    EpsFrame f;
-    Eigen::Vector3d s_hat = Eigen::Vector3d::Zero();
-    if (lambda <= 0.0 || !det.detector_mm_to_lab(x_mm, y_mm, s_hat)) {
-        return f;
-    }
-    const Eigen::Vector3d s0(0.0, 0.0, 1.0 / lambda);
-    f.s = s_hat / lambda;
-    const Eigen::Vector3d c1 = f.s.cross(s0);
-    const double c1n = c1.norm();
-    if (c1n < 1e-12) {
-        return f;  // forward beam: the frame is undefined
-    }
-    f.e1 = c1 / c1n;
-    const Eigen::Vector3d c2 = f.s.cross(f.e1);
-    const double c2n = c2.norm();
-    if (c2n < 1e-12) {
-        return f;
-    }
-    f.e2 = c2 / c2n;
-    const Eigen::Vector3d c3 = f.s + s0;
-    const double c3n = c3.norm();
-    if (c3n < 1e-12) {
-        return f;
-    }
-    f.e3 = c3 / c3n;
-    f.zeta = std::fabs(axis.dot(f.e1));
-    f.ok = true;
-    return f;
-}
-
 /// Add one strong slice to ``log`` in standard reflection coordinates.
 ///
 /// ``pm_x_mm``/``pm_y_mm`` are the predicted position in the same
@@ -241,7 +193,7 @@ void accumulate_eps(
         return;
     }
     const double lambda = det.wavelength_A;
-    const EpsFrame f = eps_frame(det, axis, pm_x_mm, pm_y_mm, lambda);
+    const ReflectionFrame f = reflection_frame(det, axis, pm_x_mm, pm_y_mm);
     if (!f.ok) {
         return;
     }

@@ -85,6 +85,15 @@ struct ProfileAccumulator {
     std::vector<double> global_sum;
     std::vector<double> global_w;
     int global_n{0};
+    /// ``eps3``-slabbed copies of the same learners (Stage C). Indexed
+    /// ``((slot * eps3_slabs) + slab) * cells``, with slot ``n_slots`` the
+    /// global profile. Empty when ``eps3_slabs == 1``, in which case the
+    /// collapsed arrays above are the whole profile and behaviour is
+    /// identical to before Stage C.
+    int eps3_slabs{1};
+    std::vector<double> slab_sum;
+    std::vector<double> slab_w;
+    std::vector<int> slab_n;
 
     /// Add ``other``; ignored if its peak size or tiling differs.
     void add(const ProfileAccumulator& other);
@@ -106,6 +115,38 @@ struct StandardProfileSettings {
     bool prefer_profile{true};
     /// Prefer summation when ``|I_sum−I_prf|/|I_prf|`` exceeds this.
     double max_pkratio_for_profile{1.5};
+    /// Number of ``eps3`` slabs the profile is split into; 1 disables it.
+    ///
+    /// Stage C of ``doc/PL_3D_EWALD_PROFILE_PLAN.md``. PL fits each frame's
+    /// *slice* of a reflection against a shape pooled over the whole sweep,
+    /// which is the one structural difference from XDS and DIALS left after
+    /// items 10-14 of COMPARISON_PLAN §2.6 normalised the radial direction.
+    /// A slice's shape depends on where in the rocking curve the frame cuts,
+    /// so splitting the learned profile along the rocking coordinate lets a
+    /// slice be fitted with the shape belonging to its own point on the
+    /// curve.
+    ///
+    /// The coordinate is ``eps3 = zeta * (phi_mid - phi_calc)``, **not** raw
+    /// ``phi``: §8.5b measured the width in ``eps3`` flat to 1.16x across
+    /// 2theta and 1.81x across the detector, where the width in ``phi``
+    /// spans 3.38x tile to tile. Slabbing in ``phi`` would mix curve
+    /// positions together near the rotation axis and separate them at the
+    /// edge.
+    ///
+    /// Only the rotation direction is treated this way. §8.5c measured the
+    /// ``eps1``/``eps2`` widths ramping 2.10x and 1.77x with 2theta even at
+    /// fixed I/sigma, so the in-plane shape is *not* reflection-invariant on
+    /// this detector and keeps its existing radial normalisation.
+    int eps3_slabs{1};
+    /// Width of one ``eps3`` slab in degrees. Five slabs at 0.05 span
+    /// +-0.125, about +-1.9 sigma at the measured sigma(eps3) = 0.065.
+    double eps3_slab_deg{0.05};
+    /// Spindle direction, for ``zeta``; must match the predictor's.
+    double spindle_ay{0.0};
+    double spindle_az{0.0};
+    /// This frame's rotation range, for ``phi_mid``.
+    double scan_phi_start_deg{0.0};
+    double scan_phi_end_deg{0.0};
     /// Rectangular detector tiling (MOSFLM ``NMASKS`` / XLINES×YLINES).
     /// Defaults ``1×1`` (single global profile). PROCESS uses ``5×5`` (25).
     int n_bins_x{1};

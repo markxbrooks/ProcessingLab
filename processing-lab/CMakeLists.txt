@@ -237,6 +237,7 @@ set(MOSFLM_GEOMETRY_SOURCES
     src/geometry/ReciprocalLattice.cpp
     src/geometry/OrientationMatrix.cpp
     src/geometry/DetectorGeometry.cpp
+    src/geometry/ReflectionFrame.cpp
     src/geometry/LabFrame.cpp
     src/geometry/Rotmat.cpp
     src/geometry/Dstar.cpp

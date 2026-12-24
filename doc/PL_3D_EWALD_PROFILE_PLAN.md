@@ -656,3 +656,95 @@ conclusion that rests on them -- stratified, they sharpen to 2.10x and 1.77x
 in the strong class, so Stage D stays unavailable.
 **Unreachable on this data:** any statement about 2theta beyond ~36 degrees at
 fixed I/sigma, because no strong reflections exist there to hold fixed.
+
+## 9. Stage C: rejected, and the premise it rested on was never tested
+
+Built as `PROFILE EPS3 ON [nslabs] [width_deg]`, default OFF: the learned
+profile is split into slabs along `eps3 = zeta * (phi_mid - phi_calc)`, so a
+slice is fitted with the shape belonging to its own point on the rocking
+curve instead of a shape pooled over the whole sweep. Slot *selection* is
+unchanged -- the slab is a refinement inside the slot already chosen -- so a
+thin slab or an out-of-range slice falls back to exactly the pre-Stage-C
+profile.
+
+**Not the design in §2.3.** That promised one global 3D profile with no
+tiling, which §8.5c rules out: `eps1`/`eps2` ramp 2.10x and 1.77x even at
+fixed I/sigma, and §7 forbids fitting per-2theta widths in `eps`-space. Only
+the rotation direction was treated this way.
+
+### 9.1 Paired four-set Rfree
+
+Both sweeps from one binary, 2400 frames, `preds` and `integrated` identical
+(8,899,156 / 1,452,871) -- so the two sets differ in exactly one column on
+exactly the same reflections.
+
+| | off | on | delta | sigma | worse |
+|---|---|---|---|---|---|
+| 1.30 A | 0.1879 | 0.1883 | +0.0004 | **5.0** | 4/4 |
+| 1.50 A | 0.1765 | 0.1769 | +0.0004 | **4.4** | 4/4 |
+| native-sum control | 0.1929 | 0.1929 | 0.0000 | 0.0 | 0/4 |
+
+Worse in every free set at both cutoffs. The control is identical to four
+decimal places in all four sets, and Aimless reports the summation Rmeas
+bit-identical (0.1718 / 0.0481 / 2.0579 on and off), so containment holds:
+Stage C touched the profile column and nothing else.
+
+### 9.2 Where it hurt, and why that is informative
+
+| Rmeas, profile intensities | off | on | |
+|---|---|---|---|
+| all | 0.2097 | 0.2153 | +2.7% |
+| inner 58.0-7.07 A | 0.1665 | **0.1782** | **+7.0%** |
+| outer 1.32-1.30 A | 1.7268 | 1.7441 | +1.0% |
+
+**The damage is largest at the inner shells**, where learners are most
+plentiful. That settles the ambiguity flagged before the run: this is not a
+null result caused by the fallback swallowing the slabs in starved shells.
+The slabs were reached, and they made the fit worse where the statistics to
+support them are best.
+
+### 9.3 The real mistake
+
+**§8.5b's flat `sigma(eps3)` was never evidence for Stage C, and this plan
+treated it as the headline that motivated it.**
+
+The probe measured the *width* in `eps3`, pooled over the rocking curve.
+Stage C models something different: the 2D *shape varying along* that curve.
+A flat width says the rocking extent is reflection-invariant -- it says
+nothing whatever about whether the in-plane footprint changes between the
+leading edge of the curve and its centre. **The probe never tested the
+premise Stage C was built on**, and the Stage B.2 commit message asserting
+that `eps3` flatness motivated Stage C overstated what had been measured.
+
+Two mechanisms fit the inner-shell signature; they are not separated yet.
+
+1. **There is no shape variation along the curve to capture**, so slabbing
+   only fragments a coherent learner population and adds variance. Against
+   this: the damage should then scale with noise and be worst where learners
+   are *fewest*, which is the outer shells, and it is not.
+2. **`zeta` is ill-conditioned at low 2theta.** As `S -> s0` the cross
+   product `S x s0` vanishes, so `e1` -- and with it `zeta = |m2 . e1|` -- is
+   numerically poorly determined exactly where the inner shells live. `eps3`
+   would then misassign slices to slabs more or less arbitrarily there,
+   splitting one good population into five bad ones. This matches the
+   signature, and the predictor's own `min_zeta = 0.05` guard exists because
+   of the same instability.
+
+**The discriminating test is cheap and should come before anyone revisits
+this:** measure `sigma(eps1)` and `sigma(eps2)` *as a function of the `eps3`
+slab*, which is one more aggregation key on the §8.5c machinery. If the
+in-plane width does not vary along the rocking curve, Stage C has nothing to
+model whatever `zeta` does, and should stay dead.
+
+### 9.4 Status
+
+`PROFILE EPS3` ships default OFF, with `EPS3 ON 1` verified byte-identical to
+OFF and a unit test covering the reduction, the fallback, and the summation
+column's invariance. It is kept rather than reverted because the measurement
+cost most of the work and the keyword is what lets the §9.3 test re-use it.
+
+Standing after Stages A-C: the `eps3` **coordinate** is well founded
+(§8.5b), the `eps3` **slab profile** is not (§9.1), the in-plane directions
+are not reflection-invariant at all (§8.5c), and Stage D stays unavailable.
+The remaining case for Lever 4 rests on the in-plane 0.32 -> 0.98 px
+residual, measured independently of this probe.
