@@ -11,6 +11,8 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <sstream>
+#include <string>
 
 namespace mosflm::diffraction {
 namespace {
@@ -129,7 +131,326 @@ void accumulate_profile(
     ++log.n[static_cast<std::size_t>(reg)];
 }
 
+/// Standard reflection coordinate system {e1, e2, e3} at the diffraction
+/// maximum (Kabsch); ``zeta`` is the obliquity |m2.e1| with unit e1, matching
+/// ReflectionPredictor.
+struct EpsFrame {
+    Eigen::Vector3d e1;
+    Eigen::Vector3d e2;
+    Eigen::Vector3d e3;
+    Eigen::Vector3d s;  ///< the diffracted beam at the maximum, |S| = 1/lambda
+    double zeta{0.0};
+    bool ok{false};
+};
+
+EpsFrame eps_frame(
+    const DetectorGeometry& det,
+    const Eigen::Vector3d& axis,
+    double x_mm,
+    double y_mm,
+    double lambda
+) {
+    EpsFrame f;
+    Eigen::Vector3d s_hat = Eigen::Vector3d::Zero();
+    if (lambda <= 0.0 || !det.detector_mm_to_lab(x_mm, y_mm, s_hat)) {
+        return f;
+    }
+    const Eigen::Vector3d s0(0.0, 0.0, 1.0 / lambda);
+    f.s = s_hat / lambda;
+    const Eigen::Vector3d c1 = f.s.cross(s0);
+    const double c1n = c1.norm();
+    if (c1n < 1e-12) {
+        return f;  // forward beam: the frame is undefined
+    }
+    f.e1 = c1 / c1n;
+    const Eigen::Vector3d c2 = f.s.cross(f.e1);
+    const double c2n = c2.norm();
+    if (c2n < 1e-12) {
+        return f;
+    }
+    f.e2 = c2 / c2n;
+    const Eigen::Vector3d c3 = f.s + s0;
+    const double c3n = c3.norm();
+    if (c3n < 1e-12) {
+        return f;
+    }
+    f.e3 = c3 / c3n;
+    f.zeta = std::fabs(axis.dot(f.e1));
+    f.ok = true;
+    return f;
+}
+
+/// Add one strong slice to ``log`` in standard reflection coordinates.
+///
+/// ``pm_x_mm``/``pm_y_mm`` are the predicted position in the same
+/// beam-relative frame ``det.lab_to_detector_mm`` produced them in, so
+/// ``detector_mm_to_lab`` inverts them exactly whatever ``det.beam_*`` holds.
+void accumulate_eps(
+    EpsLog& log,
+    const image::DiffractionImage& image,
+    const DetectorGeometry& det,
+    const Eigen::Vector3d& axis,
+    double pm_x_mm,
+    double pm_y_mm,
+    double phi_calc_deg,
+    double phi_mid_deg,
+    double osc_deg,
+    double xdet,
+    double ydet,
+    int half,
+    const MeasObservation& m
+) {
+    if (half < 1) {
+        return;
+    }
+    const int w = image.metadata.width;
+    const int h = image.metadata.height;
+    const int c0 = static_cast<int>(std::lround(xdet));
+    const int r0 = static_cast<int>(std::lround(ydet));
+    if (c0 - half < 0 || r0 - half < 0 || c0 + half >= w || r0 + half >= h) {
+        return;
+    }
+    const double lambda = det.wavelength_A;
+    const EpsFrame f = eps_frame(det, axis, pm_x_mm, pm_y_mm, lambda);
+    if (!f.ok) {
+        return;
+    }
+    // zeta -> 0 is the reflection travelling parallel to the Ewald sphere:
+    // eps3 diverges there. Those slices are counted and skipped, never culled
+    // from the data -- the inverted-cusp cull is a standing non-goal.
+    if (f.zeta < log.zeta_floor) {
+        ++log.n_zeta_skipped;
+        return;
+    }
+    if (log.w.empty()) {
+        const auto n = static_cast<std::size_t>(EpsLog::kSlots);
+        log.w.assign(n, 0.0);
+        log.s1.assign(n * 3, 0.0);
+        log.s2.assign(n * 3, 0.0);
+        log.q2.assign(n * 3, 0.0);
+        log.nvox.assign(n, 0);
+        log.nslice.assign(n, 0);
+    }
+
+    // Pixel offsets map back to mm on the *swapped* axes: XDET carries y_mm at
+    // the fast pitch, YDET carries x_mm at the YSCALE-stretched slow pitch
+    // (cpp_mm_to_mosflm_xdet_yscale).
+    const double step_y_mm = det.pixel_size_x_mm;
+    const double step_x_mm =
+        (std::fabs(det.yscale) > 1e-15) ? (det.pixel_size_y_mm / det.yscale)
+                                       : det.pixel_size_y_mm;
+
+    const double kRad2Deg = 180.0 / 3.14159265358979323846;
+    const double s_norm = f.s.norm();
+    if (s_norm < 1e-12) {
+        return;
+    }
+    const double scale = kRad2Deg / s_norm;
+
+    const auto eps12 = [&](int dc, int dr, double& e1v, double& e2v) {
+        Eigen::Vector3d sv = Eigen::Vector3d::Zero();
+        const bool ok = det.detector_mm_to_lab(
+            pm_x_mm + static_cast<double>(dr) * step_x_mm,
+            pm_y_mm + static_cast<double>(dc) * step_y_mm,
+            sv
+        );
+        if (!ok) {
+            e1v = e2v = std::numeric_limits<double>::quiet_NaN();
+            return false;
+        }
+        const Eigen::Vector3d d = sv / lambda - f.s;
+        e1v = f.e1.dot(d) * scale;
+        e2v = f.e2.dot(d) * scale;
+        return true;
+    };
+
+    // One frame is one eps3: every voxel on it shares phi'.
+    const double eps3 = f.zeta * (phi_mid_deg - phi_calc_deg);
+
+    // Quantisation steps, measured rather than assumed: a pixel subtends less
+    // angle where the detector is oblique, so this varies with 2theta.
+    double a1 = 0.0;
+    double a2 = 0.0;
+    double b1 = 0.0;
+    double b2 = 0.0;
+    double z1 = 0.0;
+    double z2 = 0.0;
+    if (!eps12(0, 0, z1, z2) || !eps12(1, 0, a1, a2) || !eps12(0, 1, b1, b2)) {
+        return;
+    }
+    const double j11 = a1 - z1;
+    const double j21 = a2 - z2;
+    const double j12 = b1 - z1;
+    const double j22 = b2 - z2;
+    const double q_e1 = (j11 * j11 + j12 * j12) / 12.0;
+    const double q_e2 = (j21 * j21 + j22 * j22) / 12.0;
+    const double q_e3 = (f.zeta * osc_deg) * (f.zeta * osc_deg) / 12.0;
+
+    const double tth = det.two_theta_deg(pm_x_mm, pm_y_mm);
+    const int tslot = std::clamp(
+        static_cast<int>(tth / EpsLog::kTthStep), 0, EpsLog::kTth - 1
+    );
+    const int reg = std::min(EpsLog::kGrid - 1, c0 * EpsLog::kGrid / w) +
+                    EpsLog::kGrid *
+                        std::min(EpsLog::kGrid - 1, r0 * EpsLog::kGrid / h);
+    const int rslot = EpsLog::kTth + reg;
+    const int slots[2] = {tslot, rslot};
+
+    const auto pxv = [&](int c, int r) {
+        return image.pixels[static_cast<std::size_t>(r) * static_cast<std::size_t>(w) +
+                            static_cast<std::size_t>(c)];
+    };
+    for (int dr = -half; dr <= half; ++dr) {
+        for (int dc = -half; dc <= half; ++dc) {
+            if (pxv(c0 + dc, r0 + dr) < 0) {
+                return;  // masked or overloaded pixel in the box
+            }
+        }
+    }
+
+    for (int dr = -half; dr <= half; ++dr) {
+        for (int dc = -half; dc <= half; ++dc) {
+            double e1v = 0.0;
+            double e2v = 0.0;
+            if (!eps12(dc, dr, e1v, e2v)) {
+                continue;
+            }
+            const double b = m.bg_a * dc + m.bg_b * dr + m.bg_c;
+            const double v = static_cast<double>(pxv(c0 + dc, r0 + dr)) - b;
+            const double e[3] = {e1v, e2v, eps3};
+            const double q[3] = {q_e1, q_e2, q_e3};
+            for (const int sl : slots) {
+                const auto us = static_cast<std::size_t>(sl);
+                log.w[us] += v;
+                ++log.nvox[us];
+                for (int ax = 0; ax < 3; ++ax) {
+                    const std::size_t k = us * 3 + static_cast<std::size_t>(ax);
+                    log.s1[k] += v * e[ax];
+                    log.s2[k] += v * e[ax] * e[ax];
+                    log.q2[k] += v * q[ax];
+                }
+            }
+        }
+    }
+    for (const int sl : slots) {
+        ++log.nslice[static_cast<std::size_t>(sl)];
+    }
+}
+
 }  // namespace
+
+void EpsLog::add(const EpsLog& other) {
+    if (other.w.empty()) {
+        n_zeta_skipped += other.n_zeta_skipped;
+        return;
+    }
+    if (w.empty()) {
+        w.assign(other.w.size(), 0.0);
+        s1.assign(other.s1.size(), 0.0);
+        s2.assign(other.s2.size(), 0.0);
+        q2.assign(other.q2.size(), 0.0);
+        nvox.assign(other.nvox.size(), 0);
+        nslice.assign(other.nslice.size(), 0);
+        zeta_floor = other.zeta_floor;
+    }
+    for (std::size_t i = 0; i < w.size(); ++i) {
+        w[i] += other.w[i];
+        nvox[i] += other.nvox[i];
+        nslice[i] += other.nslice[i];
+    }
+    for (std::size_t i = 0; i < s1.size(); ++i) {
+        s1[i] += other.s1[i];
+        s2[i] += other.s2[i];
+        q2[i] += other.q2[i];
+    }
+    n_zeta_skipped += other.n_zeta_skipped;
+}
+
+bool EpsLog::empty() const {
+    if (w.empty()) {
+        return true;
+    }
+    for (const int n : nslice) {
+        if (n > 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void write_eps_log(std::ostream& os, const EpsLog& log) {
+    if (log.empty()) {
+        return;
+    }
+    const auto sigma = [&](int slot, int ax, double& raw, double& corr) {
+        const auto us = static_cast<std::size_t>(slot);
+        const std::size_t k = us * 3 + static_cast<std::size_t>(ax);
+        raw = std::numeric_limits<double>::quiet_NaN();
+        corr = raw;
+        // Signed weights: a slot whose weight sum is not clearly positive has
+        // no meaningful width, so it is left blank rather than guessed at.
+        if (log.w[us] <= 1.0) {
+            return;
+        }
+        const double mean = log.s1[k] / log.w[us];
+        const double var = log.s2[k] / log.w[us] - mean * mean;
+        if (var <= 0.0) {
+            return;
+        }
+        raw = std::sqrt(var);
+        const double qm = log.q2[k] / log.w[us];
+        corr = var > qm ? std::sqrt(var - qm) : 0.0;
+    };
+    const auto row = [&](const std::string& label, int slot) {
+        if (log.nslice[static_cast<std::size_t>(slot)] <= 0) {
+            return;
+        }
+        std::ostringstream line;
+        line << "  " << std::left << std::setw(14) << label << std::right;
+        for (int ax = 0; ax < 3; ++ax) {
+            double raw = 0.0;
+            double corr = 0.0;
+            sigma(slot, ax, raw, corr);
+            if (std::isfinite(raw)) {
+                line << std::fixed << std::setprecision(4) << std::setw(9)
+                     << raw << std::setw(9) << corr;
+            } else {
+                line << std::setw(9) << "-" << std::setw(9) << "-";
+            }
+        }
+        line << std::setw(11) << log.nslice[static_cast<std::size_t>(slot)];
+        os << line.str() << '\n';
+    };
+
+    os << "EPS_PROBE\n";
+    os << "  Spot width in standard reflection coordinates (degrees).\n";
+    os << "  raw = intensity-weighted sigma; cor = boxcar-quantisation "
+          "removed.\n";
+    os << "  Kabsch's premise holds here only if these are FLAT in 2theta.\n";
+    os << "  " << std::left << std::setw(14) << "bin" << std::right
+       << std::setw(9) << "e1 raw" << std::setw(9) << "e1 cor" << std::setw(9)
+       << "e2 raw" << std::setw(9) << "e2 cor" << std::setw(9) << "e3 raw"
+       << std::setw(9) << "e3 cor" << std::setw(11) << "slices" << '\n';
+    for (int t = 0; t < EpsLog::kTth; ++t) {
+        std::ostringstream lab;
+        lab << std::fixed << std::setprecision(0)
+            << static_cast<double>(t) * EpsLog::kTthStep << "-"
+            << static_cast<double>(t + 1) * EpsLog::kTthStep;
+        row(lab.str(), t);
+    }
+    os << "  --\n";
+    for (int r = 0; r < EpsLog::kGrid * EpsLog::kGrid; ++r) {
+        std::ostringstream lab;
+        lab << "tile " << (r % EpsLog::kGrid) << "," << (r / EpsLog::kGrid);
+        row(lab.str(), EpsLog::kTth + r);
+    }
+    if (log.n_zeta_skipped > 0) {
+        os << "  slices below |zeta| floor " << std::fixed
+           << std::setprecision(3) << log.zeta_floor << ": "
+           << log.n_zeta_skipped << " (counted, not culled)\n";
+    }
+    os << "EPS_PROBE_END\n";
+}
 
 void ProfileLog::add(const ProfileLog& other) {
     if (other.sum.empty()) {
@@ -539,6 +860,9 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
     const double py = request.detector.pixel_size_y_mm > 0.0
                           ? request.detector.pixel_size_y_mm
                           : 0.0816;
+    // The spindle the predictions were made about; zeta is measured against it.
+    const Eigen::Vector3d spindle =
+        spindle_axis_unit(prediction.spindle_ay, prediction.spindle_az);
 
     const std::size_t n = out.integrated.size();
     out.mosflm_reflections.reserve(n);
@@ -829,6 +1153,37 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
                     (0.5 * (request.scan.phi_start_deg + request.scan.phi_end_deg) -
                      pm.phi_calc) / osc,
                     osc
+                );
+            }
+        }
+
+        // Stage B of doc/PL_3D_EWALD_PROFILE_PLAN.md: the same slices in
+        // standard reflection coordinates.
+        //
+        // The gate is deliberately NOT the profile log's ``I >= 3 sigma``.
+        // That is a test on the *slice*, and it is satisfied only near the
+        // rocking maximum for anything but the strongest reflections, so the
+        // eps3 distribution it feeds is truncated -- the measured width would
+        // report how many slices per reflection clear the cut, not sigma_M.
+        // With ``I_slice = fraction * I_total``, asking whether the whole
+        // reflection is strong is ``I_slice >= 3 sigma * fraction``, which
+        // admits a strong reflection's tail slices and spans the curve.
+        if (request.integration.eps_probe &&
+            request.integration.mosflm_detector_axes && rocking &&
+            po != nullptr && ibad == 0 && po->summation_sigma > 0.0 &&
+            std::isfinite(pm.phi_calc) &&
+            po->summation_intensity >=
+                3.0 * po->summation_sigma * std::max(pm.fraction, 0.02)) {
+            const double osc =
+                request.scan.phi_end_deg - request.scan.phi_start_deg;
+            if (osc > 0.0) {
+                out.eps_log.zeta_floor = std::max(prediction.min_zeta, 1e-6);
+                accumulate_eps(
+                    out.eps_log, request.image, request.detector, spindle,
+                    pm.x_mm, pm.y_mm, pm.phi_calc,
+                    0.5 * (request.scan.phi_start_deg +
+                           request.scan.phi_end_deg),
+                    osc, xdet, ydet, po->box_half_px, *po
                 );
             }
         }

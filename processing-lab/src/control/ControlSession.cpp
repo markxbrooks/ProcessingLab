@@ -1203,6 +1203,26 @@ void ControlSession::apply_keyword(
         state_.min_valid_peak_frac = frac;
         return;
     }
+    if (key == "EPSPROBE" || key == "EPS_PROBE") {
+        // Stage B of doc/PL_3D_EWALD_PROFILE_PLAN.md: measure the spot width
+        // in XDS's standard reflection coordinates {e1, e2, e3} and print it
+        // per 2theta bin and detector tile. Diagnostic only -- it never
+        // reaches an intensity, a sigma or a FLAG. Kabsch's premise holds on
+        // this detector only if the widths come out flat in 2theta.
+        if (args.empty()) {
+            throw std::invalid_argument("CONTROL EPSPROBE needs ON or OFF");
+        }
+        const std::string u = upper(args[0]);
+        if (u == "OFF" || u == "NO" || u == "FALSE" || u == "0") {
+            state_.eps_probe = false;
+            return;
+        }
+        if (u != "ON" && u != "YES" && u != "TRUE" && u != "1") {
+            throw std::invalid_argument("CONTROL EPSPROBE needs ON or OFF");
+        }
+        state_.eps_probe = true;
+        return;
+    }
     if (key == "WIDEN_EWALD" || key == "WIDENEWALD") {
         if (args.empty()) {
             state_.widen_ewald_with_mosaic = true;
@@ -3016,6 +3036,7 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     integration.rotation_lp = true;
     integration.polarization_fraction = state_.polarization_fraction;
     integration.mosflm_detector_axes = true;
+    integration.eps_probe = state_.eps_probe;
     integration.image_beam_x_mm =
         state_.has_beam ? state_.beam_x_mm : image.metadata.beam_x_mm;
     integration.image_beam_y_mm =
@@ -3918,6 +3939,7 @@ ControlGoResult ControlSession::go(
     std::size_t batch_integrated = 0;
     // Strong-reflection 3D profile of the current batch (XDS-style log).
     diffraction::ProfileLog batch_profile;
+    diffraction::EpsLog batch_eps;
     bool batch_header_printed = false;
     // Multi-frame: periodic postref on by default (period>0); POSTREFINE OFF
     // clears period. Single-frame: only when POSTREFINE explicitly set.
@@ -4533,6 +4555,7 @@ ControlGoResult ControlSession::go(
             state_.process_phi_covered_deg =
                 std::max(0.0, scan_hi - scan_lo);
             batch_profile.add(outc.result.profile_log);
+            batch_eps.add(outc.result.eps_log);
             append_process_result(
                 acc, std::move(outc.result), frame, holdout_eval
             );
@@ -4544,6 +4567,10 @@ ControlGoResult ControlSession::go(
         diffraction::write_profile_log(std::cout, batch_profile);
         print_process_batch_footer(batch_integrated, state_);
     }
+    // Sweep-cumulative, printed once: the outer 2theta bins would be empty
+    // in a per-batch table (COMPARISON_PLAN records 0.01 learners/frame
+    // beyond 1.4 A), and flatness is the whole measurement.
+    diffraction::write_eps_log(std::cout, batch_eps);
 
     // Post-sweep wide-φ cell: refine once the full rotation is in hand.
     // Reintegrate only when the cell actually moves — on thaumatin block
@@ -4672,6 +4699,7 @@ ControlGoResult ControlSession::go(
                     scan_hi =
                         std::max(scan_hi, outc.result.scan.phi_end_deg);
                     batch_profile.add(outc.result.profile_log);
+                    batch_eps.add(outc.result.eps_log);
                     append_process_result(
                         acc, std::move(outc.result), frame, holdout_eval
                     );
@@ -4682,6 +4710,7 @@ ControlGoResult ControlSession::go(
                 diffraction::write_profile_log(std::cout, batch_profile);
                 print_process_batch_footer(batch_integrated, state_);
             }
+            diffraction::write_eps_log(std::cout, batch_eps);
         }
     }
     }  // !profile_3d

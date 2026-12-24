@@ -44,6 +44,10 @@ struct IntegrationSettings {
     bool mosflm_detector_axes{false};
     double image_beam_x_mm{0.0};
     double image_beam_y_mm{0.0};
+    /// Stage B of ``doc/PL_3D_EWALD_PROFILE_PLAN.md``: accumulate
+    /// :class:`EpsLog`, the spot width in standard reflection coordinates.
+    /// Diagnostic only -- it never touches an intensity. Default off.
+    bool eps_probe{false};
 };
 
 /// Inputs for one summation-integrate call.

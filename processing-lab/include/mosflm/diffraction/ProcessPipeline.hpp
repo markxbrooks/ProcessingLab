@@ -94,6 +94,55 @@ void write_profile_log(std::ostream& os, const ProfileLog& log);
     const ProfileLog& log, int min_slices_per_tile = 20
 );
 
+/// Stage B diagnostic of ``doc/PL_3D_EWALD_PROFILE_PLAN.md``: the spot's
+/// width in XDS's standard reflection coordinates, measured but not used.
+///
+/// Every voxel of a strong slice is mapped onto the Ewald sphere in that
+/// reflection's own frame ``{e1, e2, e3}`` and its intensity-weighted
+/// moments accumulated. Kabsch's premise is that the widths there are
+/// ``sigma_D`` in ``eps1``/``eps2`` and ``sigma_M`` in ``eps3`` for *every*
+/// reflection, so **the test is whether the widths are flat across 2theta**.
+/// If they are not, the shape is not reflection-invariant on this detector
+/// and Stages C and D should not be built.
+///
+/// Slots are ``kTth`` bins of ``kTthStep`` degrees in 2theta, then the
+/// ``kGrid`` x ``kGrid`` detector tiles; every voxel lands in one of each.
+///
+/// Weights are *signed* background-subtracted counts. Clipping them at zero
+/// would turn background noise into a pedestal and inflate every width; the
+/// fitted plane makes the noise average to zero instead, so the moments are
+/// unbiased, at the cost of needing a positivity guard when reporting.
+struct EpsLog {
+    static constexpr int kTth = 12;
+    static constexpr double kTthStep = 4.0;
+    static constexpr int kGrid = 3;
+    static constexpr int kSlots = kTth + kGrid * kGrid;
+
+    /// Per slot, over ``eps1``, ``eps2``, ``eps3`` (degrees).
+    std::vector<double> w;      ///< [slot] sum of weights
+    std::vector<double> s1;     ///< [slot][axis] sum w*eps
+    std::vector<double> s2;     ///< [slot][axis] sum w*eps^2
+    /// [slot][axis] sum w * (quantisation step)^2 / 12 -- the pixel boxcar
+    /// for eps1/eps2 and the frame boxcar for eps3. Subtracting it from the
+    /// raw variance is exact for a boxcar, and it is *not* constant across
+    /// 2theta (an oblique pixel subtends less angle), so a flatness test on
+    /// the raw widths alone could see a slope that is pure quantisation.
+    std::vector<double> q2;
+    std::vector<long long> nvox;   ///< [slot] voxels accumulated
+    std::vector<int> nslice;       ///< [slot] slices accumulated
+    long long n_zeta_skipped{0};   ///< slices below the |zeta| floor
+    double zeta_floor{0.0};
+
+    void add(const EpsLog& other);
+    [[nodiscard]] bool empty() const;
+    [[nodiscard]] static int axes() { return 3; }
+};
+
+/// Print ``log`` as two tables (2theta, then detector tile) of the raw and
+/// quantisation-corrected widths in ``eps1``, ``eps2``, ``eps3``, between
+/// ``EPS_PROBE`` and ``EPS_PROBE_END``.
+void write_eps_log(std::ostream& os, const EpsLog& log);
+
 struct ProcessResult {
     std::vector<PredictedReflection> predictions;
     std::vector<IntegratedReflection> integrated;
@@ -134,6 +183,7 @@ struct ProcessResult {
     std::vector<crystal::BatchScan> batch_scans;
     /// Strong-reflection 3D profile from this image (rocking mode).
     ProfileLog profile_log{};
+    EpsLog eps_log{};
 };
 
 /// Own the known-indexed pipeline without Fortran GENERATE / REEK / PROCESS.

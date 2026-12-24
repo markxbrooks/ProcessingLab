@@ -292,3 +292,116 @@ XTOFRA in **both** branches, and require agreement to better than 0.01 px.
   not be where the remaining deficit lives after all.
 - The cost is prohibitive even after parallelisation, in which case the
   correct outcome is a documented negative result, not a slower integrator.
+
+---
+
+## 8. Stage A and Stage B results (2026-12-23)
+
+### 8.1 Stage A, committed `db8c5a9`
+
+`pixel_to_mm`, `detector_mm_to_lab`, `detector_to_lab`, closed-form in both
+MMTOPX branches. Worst round trip **9.1e-13 px** over six configurations
+against the 0.01 px gate; purely additive, `ctest` 91/91. The derivation in §5
+was written after the fact: the coupling was expected to need a fixed-point
+iteration and does not.
+
+### 8.2 Stage B, built behind `EPSPROBE ON`, default OFF
+
+`EpsLog` accumulates signed background-subtracted moments of `eps1`, `eps2`,
+`eps3` per 2theta bin and per 3x3 detector tile, pooled over the whole sweep
+and printed once between `EPS_PROBE` and `EPS_PROBE_END`. `correct.mtz` is
+**byte-identical with the probe on and off** (`adffa6f2...`, 12 frames).
+
+**The gate had to be changed, and that is the first result.** Hanging the
+accumulation off the 2D profile log's `I >= 3 sigma` made `sigma(eps3)` fall
+monotonically 0.070 -> 0.000 across 2theta. That gate tests the *slice*; away
+from the rocking maximum a slice holds only part of the curve, so for all but
+the brightest reflections only the peak slice clears it and the `eps3`
+distribution is truncated to its own centre. The width was reporting how many
+slices per reflection survived the cut. Since `I_slice = fraction * I_total`,
+the reflection-level test is `I_slice >= 3 sigma * fraction`; it admits a
+strong reflection's tail slices and raised the slice count tenfold.
+
+#### Full sweep, 2400 frames, 3.59 M slices
+
+| 2theta | sigma(eps1) | sigma(eps2) | sigma(eps3) | slices |
+|---|---|---|---|---|
+| 0-4 | 0.0111 | 0.0112 | **0.0616** | 4154 |
+| 4-8 | 0.0115 | 0.0113 | **0.0624** | 42900 |
+| 8-12 | 0.0143 | 0.0149 | **0.0634** | 110707 |
+| 12-16 | 0.0175 | 0.0178 | **0.0644** | 215446 |
+| 16-20 | 0.0210 | 0.0210 | **0.0668** | 333302 |
+| 20-24 | 0.0243 | 0.0237 | 0.0702 | 425553 |
+| 24-28 | 0.0259 | 0.0254 | 0.0745 | 515683 |
+| 28-32 | 0.0267 | 0.0257 | 0.0845 | 576754 |
+| 32-36 | 0.0264 | 0.0248 | 0.1075 | 566393 |
+| 36-40 | 0.0254 | 0.0229 | 0.1404 | 485970 |
+| 40-44 | 0.0258 | 0.0215 | 0.1688 | 243675 |
+| 44-48 | 0.0237 | 0.0186 | 0.1827 | 71979 |
+
+Quantisation-corrected; degrees. Binary also carries the concurrent stream's
+prediction-reach change (`preds` 11.29 M -> 8.90 M, `integrated` 1,452,871).
+
+#### Flatness, same 3x3 tiling as the existing `SIGMA_XY` table
+
+| quantity | min | max | ratio |
+|---|---|---|---|
+| `SIGMA_XY` (px, detector space) | 1.14 | 2.10 | **1.84** |
+| `sigma(eps1)` | 0.0160 | 0.0283 | **1.77** |
+| `sigma(eps2)` | 0.0167 | 0.0257 | **1.54** |
+| `SIGMA_PHI` (deg, detector space) | 0.055 | 0.186 | **3.38** |
+| `sigma(eps3)` | 0.0613 | 0.1109 | **1.81** |
+
+### 8.3 Verdict: the premise half-holds, and the half that fails is diagnostic
+
+**The rotation direction is where the transform earns its keep.** `SIGMA_PHI`
+spans 3.38x tile to tile; `eps3` spans 1.81x. Better, the *pattern* inverts:
+`SIGMA_PHI` is worst along the middle row (0.141-0.186) where reflections run
+closest to the rotation axis, and multiplying by `zeta` turns that row into
+the flattest and lowest (0.061-0.064). That is the `sigma_M / zeta` model
+behaving as Kabsch describes, measured rather than assumed.
+
+**Across 2theta, `sigma(eps3)` is flat to 1.08x over the inner 20 degrees**, at
+0.062-0.067 — PL's own refined `sigma_M` is 0.063-0.078. Over the same inner
+range `eps1` and `eps2` spread 1.89x and 1.88x, so the flat one is exactly the
+direction this plan was built to test.
+
+**Beyond ~20 degrees `sigma(eps3)` ramps 3x**, to 0.183. `zeta` does not
+explain it: if `sigma_phi = sigma_M / zeta` held, `eps3 = zeta * sigma_phi`
+would stay flat. Something broadens the rocking width with radius that the
+obliquity factor does not capture.
+
+The leading explanation is **not mosaicity but PL's own geometry**. The onset
+at 2theta ~ 18 degrees is radius 200 * tan(18) = 65 mm = 866 px, and the
+radius-dependent positional residual recorded in
+[`PL_XDS_PAIRED_PLAN_20261206.md`](PL_XDS_PAIRED_PLAN_20261206.md) turns up at
+the same place: 0.32 px for r < 700, 0.98 px beyond r = 1900, against XDS's
+flat 0.45-0.51. `eps1`, `eps2` and `eps3` all ramp with the same onset, which
+is what one geometry defect looks like in three projections — the predictor's
+position and `phi_calc` come from the same model.
+
+This is **not** proof. The discriminator is to measure `eps3` against the
+*observed* rocking centroid instead of `phi_calc`: a geometry error moves the
+prediction, so the observed-centroid width would be flat while the predicted
+width ramps. Real mosaicity growth would broaden both. PL already records
+`xobs_px`/`yobs_px` but no observed rocking centroid, so this needs one more
+accumulator — call it Stage B.2, and it is cheap.
+
+### 8.4 What this does to the plan
+
+1. **Stage C is not the next step.** If the ramp is geometry, a 3D profile
+   built now would learn PL's positional error as though it were spot shape,
+   in the outer shells where the deficit actually lives. **Lever 4 of the
+   paired plan (radius-dependent positional residual) moves ahead of Stage C**,
+   and Stage B.2 decides whether that reordering is required.
+2. **The premise is confirmed where it was testable.** Flat `eps3` across the
+   inner 20 degrees and the inverted `SIGMA_PHI` tile pattern are both
+   positive results, and neither was available before this probe.
+3. **`eps1`/`eps2` do not go flat** — 2.4x across 2theta, peaking near 30
+   degrees. They are *flatter* than detector space tile-to-tile (1.77 and 1.54
+   against 1.84), but a 2.4x ramp is not a reflection-invariant shape, so
+   **Stage D (retiring `PROFILE WIDTHNORM`) is not available** on this
+   evidence; the radial transform is still doing work `eps`-space does not.
+4. **§7's first failure condition is partly met**, and the plan says what to
+   do about it: do not patch per-2theta widths into `eps`-space. Fix the
+   geometry first, then re-measure.

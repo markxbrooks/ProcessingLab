@@ -273,6 +273,10 @@ struct ControlState {
     /// clipped slice to be kept and measured by the profile column alone.
     /// 1.0 (default) is the historical MOSFLM-strict cull.
     double min_valid_peak_frac{1.0};
+    /// EPSPROBE: measure the spot width in XDS's standard reflection
+    /// coordinates and print it per 2theta bin and detector tile. Diagnostic
+    /// only; Stage B of ``doc/PL_3D_EWALD_PROFILE_PLAN.md``.
+    bool eps_probe{false};
     /// Peak half-width (px) measured from the strong spots at the start of
     /// PROCESS (MOSFLM/XDS-style); used when PEAKHALF is not set. 0 = none.
     int spot_peak_half_px{0};
