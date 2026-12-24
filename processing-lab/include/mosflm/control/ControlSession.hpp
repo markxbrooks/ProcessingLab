@@ -15,6 +15,7 @@
 #include <functional>
 #include <iosfwd>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -599,6 +600,19 @@ private:
     /// DEFPIX trusted mask of the running PROCESS (row-major, 1 = use).
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask_;
     int defpix_width_{0};
+
+    /// Trusted-region mask cache. build_trusted_mask() evaluates hypot,
+    /// atan2 and sin per pixel -- 18.1 M pixels on an Eiger 16M -- and its
+    /// result depends only on panel size, detector geometry, the resolution
+    /// limits and the DEFPIX mask, none of which vary between frames of a
+    /// PROCESS chunk (geometry is frozen inside the OpenMP region by
+    /// construction). Rebuilding it per frame made it the hottest compute
+    /// path in a sampling profile of PROCESS. Keyed on the exact bits of
+    /// every input, so any change still rebuilds; make_process_request is
+    /// const and runs on every thread, hence mutable plus a mutex.
+    mutable std::mutex trusted_cache_mu_;
+    mutable std::shared_ptr<const std::vector<std::uint8_t>> trusted_cache_;
+    mutable std::string trusted_cache_key_;
     /// Low-resolution limit (Å) DEFPIX set just outside the beam halo; 0 if none.
     double halo_dmax_A_{0.0};
     /// Integration's low-resolution limit: DMAX / RESOLUTION if given,

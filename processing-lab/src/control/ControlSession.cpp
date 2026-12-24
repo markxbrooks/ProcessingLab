@@ -39,6 +39,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -3147,20 +3148,68 @@ diffraction::ProcessRequest ControlSession::make_process_request(
         tr.dmax_A = std::max(integration_dmax_A(), 0.0);
         tr.beam_x_mm = prediction.panel_beam_x_mm;
         tr.beam_y_mm = prediction.panel_beam_y_mm;
-        measurement.trusted_mask =
-            diffraction::build_trusted_mask(image, det, tr);
+        // The mask is a pure function of the panel size, the detector
+        // geometry, the resolution limits and the DEFPIX mask -- all frozen
+        // across the frames of a PROCESS chunk. Key on the exact bit
+        // patterns so a changed input always rebuilds, never on a rounded
+        // value. See trusted_cache_ in the header for why this is cached.
+        const auto bits = [](double v) {
+            std::uint64_t u = 0;
+            static_assert(sizeof(u) == sizeof(v));
+            std::memcpy(&u, &v, sizeof(u));
+            return u;
+        };
+        std::string key;
+        key.reserve(256);
+        {
+            std::ostringstream ks;
+            ks << image.metadata.width << ':' << image.metadata.height << ':'
+               << bits(det.pixel_size_x_mm) << ':' << bits(det.pixel_size_y_mm)
+               << ':' << bits(det.distance_mm) << ':' << bits(det.wavelength_A)
+               << ':' << bits(det.beam_x_mm) << ':' << bits(det.beam_y_mm)
+               << ':' << bits(tr.trusted_radius_frac) << ':'
+               << (tr.cover_panel ? 1 : 0) << ':' << bits(tr.dmin_A) << ':'
+               << bits(tr.dmax_A) << ':' << bits(tr.beam_x_mm) << ':'
+               << bits(tr.beam_y_mm) << ':'
+               << static_cast<const void*>(defpix_mask_.get()) << ':'
+               << defpix_width_;
+            key = ks.str();
+        }
+        std::shared_ptr<const std::vector<std::uint8_t>> trusted;
+        bool defpix_applied = false;
+        {
+            // Built under the lock: the alternative lets every thread of a
+            // chunk miss and rebuild the same mask, which is most of what
+            // this cache exists to avoid.
+            const std::lock_guard<std::mutex> lock(trusted_cache_mu_);
+            if (trusted_cache_ && trusted_cache_key_ == key) {
+                trusted = trusted_cache_;
+            } else {
+                auto built = std::make_shared<std::vector<std::uint8_t>>(
+                    diffraction::build_trusted_mask(image, det, tr));
+                if (defpix_mask_ &&
+                    defpix_width_ == image.metadata.width &&
+                    defpix_mask_->size() == built->size()) {
+                    for (std::size_t i = 0; i < built->size(); ++i) {
+                        (*built)[i] &= (*defpix_mask_)[i];
+                    }
+                }
+                trusted_cache_ = built;
+                trusted_cache_key_ = key;
+                trusted = std::move(built);
+            }
+            defpix_applied =
+                defpix_mask_ && defpix_width_ == image.metadata.width &&
+                defpix_mask_->size() == trusted->size();
+        }
+        measurement.trusted_mask = *trusted;
         measurement.trusted_width = image.metadata.width;
         // DEFPIX: its rejected pixels are neither background nor peak.
         if (state_.aperture_correction && state_.aperture &&
             state_.peak_half_px < 1) {
             measurement.aperture = state_.aperture;
         }
-        if (defpix_mask_ && defpix_width_ == image.metadata.width &&
-            defpix_mask_->size() == measurement.trusted_mask.size()) {
-            auto& tm = measurement.trusted_mask;
-            for (std::size_t i = 0; i < tm.size(); ++i) {
-                tm[i] &= (*defpix_mask_)[i];
-            }
+        if (defpix_applied) {
             measurement.defpix_mask = defpix_mask_;
         }
     }
