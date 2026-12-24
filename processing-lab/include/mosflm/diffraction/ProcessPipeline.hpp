@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
+#include <unordered_map>
 #include <vector>
 
 namespace mosflm::diffraction {
@@ -132,6 +133,31 @@ struct EpsLog {
     std::vector<int> nslice;       ///< [slot] slices accumulated
     long long n_zeta_skipped{0};   ///< slices below the |zeta| floor
     double zeta_floor{0.0};
+
+    /// Stage B.2: per-reflection rocking moments, pooled across frames.
+    ///
+    /// The second moment about the *predicted* phi splits exactly:
+    ///
+    ///   sigma_pred^2 = sigma_obs^2 + (phi_obs - phi_calc)^2
+    ///
+    /// so accumulating ``sum w``, ``sum w*phi`` and ``sum w*phi^2`` per
+    /// reflection separates the rocking width from the prediction error that
+    /// Stage B could only see combined. A geometry defect shows up entirely
+    /// in the offset term and leaves ``sigma_obs`` flat; real mosaicity
+    /// growth broadens ``sigma_obs`` itself.
+    struct Rock {
+        double w{0.0};        ///< sum of slice weights
+        double wphi{0.0};     ///< sum w*phi
+        double wphi2{0.0};    ///< sum w*phi^2
+        double zeta{0.0};
+        double phi_calc{0.0};
+        double osc{0.0};
+        int tslot{0};
+        int n{0};             ///< slices (a centroid needs at least two)
+    };
+    /// Keyed by packed (h, k, l, quantised phi_calc) so separate Ewald
+    /// crossings of the same hkl in a 360-degree sweep stay separate.
+    std::unordered_map<std::uint64_t, Rock> rock;
 
     void add(const EpsLog& other);
     [[nodiscard]] bool empty() const;

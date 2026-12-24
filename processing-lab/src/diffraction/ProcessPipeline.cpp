@@ -131,6 +131,32 @@ void accumulate_profile(
     ++log.n[static_cast<std::size_t>(reg)];
 }
 
+/// Pack (h, k, l, quantised phi_calc) into one key.
+///
+/// Indices get 10 bits each (+-511); phi_calc is quantised to 1/16 degree in
+/// 14 bits, which separates two Ewald crossings of the same hkl in a
+/// 360-degree sweep while keeping every slice of one crossing together --
+/// phi_calc comes from the geometry, so it is identical on each frame the
+/// rocking curve touches.
+bool pack_rock_key(int h, int k, int l, double phi_calc, std::uint64_t& key) {
+    if (h < -511 || h > 511 || k < -511 || k > 511 || l < -511 || l > 511) {
+        return false;
+    }
+    const long pq = std::lround(phi_calc * 16.0);
+    if (pq < -8192 || pq > 8191) {
+        return false;
+    }
+    key = ((static_cast<std::uint64_t>(h + 512) << 48) &
+           UINT64_C(0x03FF000000000000)) |
+          ((static_cast<std::uint64_t>(k + 512) << 38) &
+           UINT64_C(0x0000FFC000000000)) |
+          ((static_cast<std::uint64_t>(l + 512) << 28) &
+           UINT64_C(0x0000003FF0000000)) |
+          ((static_cast<std::uint64_t>(pq + 8192) << 0) &
+           UINT64_C(0x0000000000003FFF));
+    return true;
+}
+
 /// Standard reflection coordinate system {e1, e2, e3} at the diffraction
 /// maximum (Kabsch); ``zeta`` is the obliquity |m2.e1| with unit e1, matching
 /// ReflectionPredictor.
@@ -190,6 +216,9 @@ void accumulate_eps(
     const image::DiffractionImage& image,
     const DetectorGeometry& det,
     const Eigen::Vector3d& axis,
+    int hkl_h,
+    int hkl_k,
+    int hkl_l,
     double pm_x_mm,
     double pm_y_mm,
     double phi_calc_deg,
@@ -308,6 +337,7 @@ void accumulate_eps(
         }
     }
 
+    double w_slice = 0.0;
     for (int dr = -half; dr <= half; ++dr) {
         for (int dc = -half; dc <= half; ++dc) {
             double e1v = 0.0;
@@ -317,6 +347,7 @@ void accumulate_eps(
             }
             const double b = m.bg_a * dc + m.bg_b * dr + m.bg_c;
             const double v = static_cast<double>(pxv(c0 + dc, r0 + dr)) - b;
+            w_slice += v;
             const double e[3] = {e1v, e2v, eps3};
             const double q[3] = {q_e1, q_e2, q_e3};
             for (const int sl : slots) {
@@ -334,6 +365,23 @@ void accumulate_eps(
     }
     for (const int sl : slots) {
         ++log.nslice[static_cast<std::size_t>(sl)];
+    }
+
+    // Stage B.2: one phi per slice, pooled per reflection across frames. A
+    // slice with a non-positive weight carries no centroid information and
+    // would drag the mean, so it is left out.
+    std::uint64_t key = 0;
+    if (w_slice > 0.0 &&
+        pack_rock_key(hkl_h, hkl_k, hkl_l, phi_calc_deg, key)) {
+        EpsLog::Rock& rk = log.rock[key];
+        rk.w += w_slice;
+        rk.wphi += w_slice * phi_mid_deg;
+        rk.wphi2 += w_slice * phi_mid_deg * phi_mid_deg;
+        rk.zeta = f.zeta;
+        rk.phi_calc = phi_calc_deg;
+        rk.osc = osc_deg;
+        rk.tslot = tslot;
+        ++rk.n;
     }
 }
 
@@ -364,6 +412,17 @@ void EpsLog::add(const EpsLog& other) {
         q2[i] += other.q2[i];
     }
     n_zeta_skipped += other.n_zeta_skipped;
+    for (const auto& [key, src] : other.rock) {
+        Rock& dst = rock[key];
+        dst.w += src.w;
+        dst.wphi += src.wphi;
+        dst.wphi2 += src.wphi2;
+        dst.n += src.n;
+        dst.zeta = src.zeta;
+        dst.phi_calc = src.phi_calc;
+        dst.osc = src.osc;
+        dst.tslot = src.tslot;
+    }
 }
 
 bool EpsLog::empty() const {
@@ -448,6 +507,104 @@ void write_eps_log(std::ostream& os, const EpsLog& log) {
         os << "  slices below |zeta| floor " << std::fixed
            << std::setprecision(3) << log.zeta_floor << ": "
            << log.n_zeta_skipped << " (counted, not culled)\n";
+    }
+
+    // Stage B.2: split the eps3 width into the rocking width about each
+    // reflection's own observed centroid and the prediction offset. The
+    // identity is exact, so "tot" below reproduces the eps3 column above
+    // for reflections with two or more slices.
+    if (!log.rock.empty()) {
+        struct Agg {
+            double w{0.0};
+            double w_var{0.0};   ///< sum w * var about the observed centroid
+            double w_off2{0.0};  ///< sum w * (phi_obs - phi_calc)^2
+            long long nref{0};
+            long long n1{0};  ///< single-slice reflections (no centroid)
+            // A centroid needs two slices, and a broader reflection is more
+            // likely to reach two, so the n >= 2 subset is biased toward
+            // broad ones wherever singles dominate. Splitting it is the test:
+            // if slice count tracks width, these two columns separate.
+            double w2{0.0};
+            double w2_var{0.0};
+            double w3{0.0};
+            double w3_var{0.0};
+        };
+        std::vector<Agg> agg(static_cast<std::size_t>(EpsLog::kTth));
+        for (const auto& [key, rk] : log.rock) {
+            (void)key;
+            const auto us = static_cast<std::size_t>(
+                std::clamp(rk.tslot, 0, EpsLog::kTth - 1)
+            );
+            if (rk.w <= 0.0) {
+                continue;
+            }
+            if (rk.n < 2) {
+                ++agg[us].n1;
+                continue;
+            }
+            const double mean = rk.wphi / rk.w;
+            // Boxcar: each slice places its whole weight at the frame centre,
+            // so the frame width has to come back out of the rocking variance.
+            double var = rk.wphi2 / rk.w - mean * mean - rk.osc * rk.osc / 12.0;
+            if (var < 0.0) {
+                var = 0.0;
+            }
+            const double off = mean - rk.phi_calc;
+            const double z2 = rk.zeta * rk.zeta;
+            agg[us].w += rk.w;
+            agg[us].w_var += rk.w * z2 * var;
+            agg[us].w_off2 += rk.w * z2 * off * off;
+            ++agg[us].nref;
+            if (rk.n == 2) {
+                agg[us].w2 += rk.w;
+                agg[us].w2_var += rk.w * z2 * var;
+            } else {
+                agg[us].w3 += rk.w;
+                agg[us].w3_var += rk.w * z2 * var;
+            }
+        }
+        os << "  --\n";
+        os << "  eps3 split: rocking width about each reflection's own "
+              "observed\n";
+        os << "  centroid, vs the offset of that centroid from phi_calc.\n";
+        os << "  A geometry defect sits entirely in off; mosaicity growth "
+              "is in obs.\n";
+        os << "  " << std::left << std::setw(14) << "bin" << std::right
+           << std::setw(10) << "e3 obs" << std::setw(10) << "e3 off"
+           << std::setw(10) << "e3 tot" << std::setw(10) << "obs n=2"
+           << std::setw(10) << "obs n>2" << std::setw(11) << "refs"
+           << std::setw(11) << "1-slice" << '\n';
+        for (int t = 0; t < EpsLog::kTth; ++t) {
+            const Agg& a = agg[static_cast<std::size_t>(t)];
+            if (a.nref == 0) {
+                continue;
+            }
+            const double s_obs = std::sqrt(std::max(0.0, a.w_var / a.w));
+            const double s_off = std::sqrt(std::max(0.0, a.w_off2 / a.w));
+            std::ostringstream lab;
+            lab << std::fixed << std::setprecision(0)
+                << static_cast<double>(t) * EpsLog::kTthStep << "-"
+                << static_cast<double>(t + 1) * EpsLog::kTthStep;
+            const double s2 =
+                a.w2 > 0.0 ? std::sqrt(std::max(0.0, a.w2_var / a.w2)) : -1.0;
+            const double s3 =
+                a.w3 > 0.0 ? std::sqrt(std::max(0.0, a.w3_var / a.w3)) : -1.0;
+            os << "  " << std::left << std::setw(14) << lab.str() << std::right
+               << std::fixed << std::setprecision(4) << std::setw(10) << s_obs
+               << std::setw(10) << s_off << std::setw(10)
+               << std::sqrt(s_obs * s_obs + s_off * s_off);
+            if (s2 >= 0.0) {
+                os << std::setw(10) << s2;
+            } else {
+                os << std::setw(10) << "-";
+            }
+            if (s3 >= 0.0) {
+                os << std::setw(10) << s3;
+            } else {
+                os << std::setw(10) << "-";
+            }
+            os << std::setw(11) << a.nref << std::setw(11) << a.n1 << '\n';
+        }
     }
     os << "EPS_PROBE_END\n";
 }
@@ -1180,6 +1337,7 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
                 out.eps_log.zeta_floor = std::max(prediction.min_zeta, 1e-6);
                 accumulate_eps(
                     out.eps_log, request.image, request.detector, spindle,
+                    row.h, row.k, row.l,
                     pm.x_mm, pm.y_mm, pm.phi_calc,
                     0.5 * (request.scan.phi_start_deg +
                            request.scan.phi_end_deg),

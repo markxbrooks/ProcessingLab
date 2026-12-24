@@ -371,29 +371,29 @@ explain it: if `sigma_phi = sigma_M / zeta` held, `eps3 = zeta * sigma_phi`
 would stay flat. Something broadens the rocking width with radius that the
 obliquity factor does not capture.
 
-The leading explanation is **not mosaicity but PL's own geometry**. The onset
-at 2theta ~ 18 degrees is radius 200 * tan(18) = 65 mm = 866 px, and the
-radius-dependent positional residual recorded in
-[`PL_XDS_PAIRED_PLAN_20261206.md`](PL_XDS_PAIRED_PLAN_20261206.md) turns up at
-the same place: 0.32 px for r < 700, 0.98 px beyond r = 1900, against XDS's
-flat 0.45-0.51. `eps1`, `eps2` and `eps3` all ramp with the same onset, which
-is what one geometry defect looks like in three projections — the predictor's
-position and `phi_calc` come from the same model.
+The onset at 2theta ~ 18 degrees is radius 200 * tan(18) = 65 mm = 866 px,
+which is where the radius-dependent positional residual recorded in
+[`PL_XDS_PAIRED_PLAN_20261206.md`](PL_XDS_PAIRED_PLAN_20261206.md) turns up:
+0.32 px for r < 700, 0.98 px beyond r = 1900, against XDS's flat 0.45-0.51.
+`eps1`, `eps2` and `eps3` all ramp with that onset, so this section first
+concluded that the ramp was **not mosaicity but PL's own geometry** -- one
+defect in three projections, the predictor's position and `phi_calc` coming
+from the same model.
 
-This is **not** proof. The discriminator is to measure `eps3` against the
-*observed* rocking centroid instead of `phi_calc`: a geometry error moves the
-prediction, so the observed-centroid width would be flat while the predicted
-width ramps. Real mosaicity growth would broaden both. PL already records
-`xobs_px`/`yobs_px` but no observed rocking centroid, so this needs one more
-accumulator — call it Stage B.2, and it is cheap.
+**Stage B.2 refuted that, and §8.5 replaces it.** The geometry term is real
+and large, but it is not the whole ramp: the rocking width about each
+reflection's *own observed* centroid ramps too. The paragraph is kept rather
+than deleted because the reasoning was sound and the prediction was wrong,
+which is the part worth remembering.
 
 ### 8.4 What this does to the plan
 
-1. **Stage C is not the next step.** If the ramp is geometry, a 3D profile
-   built now would learn PL's positional error as though it were spot shape,
-   in the outer shells where the deficit actually lives. **Lever 4 of the
-   paired plan (radius-dependent positional residual) moves ahead of Stage C**,
-   and Stage B.2 decides whether that reordering is required.
+1. **Stage C is not the next step.** A 3D profile built now would learn PL's
+   positional error as though it were spot shape, in the outer shells where
+   the deficit actually lives. **Lever 4 of the paired plan (radius-dependent
+   positional residual) moves ahead of Stage C.** Stage B.2 was meant to
+   decide whether that reordering was required; §8.5 shows it is, though for
+   only part of the reason given here.
 2. **The premise is confirmed where it was testable.** Flat `eps3` across the
    inner 20 degrees and the inverted `SIGMA_PHI` tile pattern are both
    positive results, and neither was available before this probe.
@@ -405,3 +405,62 @@ accumulator — call it Stage B.2, and it is cheap.
 4. **§7's first failure condition is partly met**, and the plan says what to
    do about it: do not patch per-2theta widths into `eps`-space. Fix the
    geometry first, then re-measure.
+
+## 8.5 Stage B.2: the eps3 ramp split, and the correction to §8.3
+
+The second moment about the predicted phi decomposes exactly:
+
+```
+sigma_pred^2 = sigma_obs^2 + (phi_obs - phi_calc)^2
+```
+
+so accumulating `sum w`, `sum w*phi` and `sum w*phi^2` per reflection -- keyed
+by packed `(h, k, l, phi_calc / 16 deg)` so separate Ewald crossings of one
+hkl in a 360-degree sweep stay apart -- separates the rocking width from the
+prediction error that Stage B could only see combined. No second pass: the
+moments merge across frames alongside the existing `EpsLog`. The `tot` column
+reproduces §8.2's `eps3` column to within 0.002 degrees in every bin, which is
+the implementation's own check.
+
+#### 12 frames (full sweep pending at the time of writing)
+
+| 2theta | eps3 obs | eps3 off | eps3 tot | refs | 1-slice |
+|---|---|---|---|---|---|
+| 4-8 | 0.0666 | 0.0338 | 0.0746 | 52 | 14 |
+| 8-12 | 0.0644 | 0.0381 | 0.0748 | 131 | 32 |
+| 12-16 | 0.0675 | 0.0349 | 0.0760 | 260 | 42 |
+| 16-20 | 0.0635 | 0.0346 | 0.0723 | 417 | 86 |
+| 20-24 | 0.0671 | 0.0345 | 0.0755 | 539 | 148 |
+| 24-28 | 0.0693 | 0.0386 | 0.0794 | 624 | 280 |
+| 28-32 | 0.0775 | 0.0500 | 0.0923 | 665 | 411 |
+| 32-36 | 0.0907 | 0.0732 | 0.1165 | 647 | 614 |
+| 36-40 | 0.1072 | 0.0928 | 0.1418 | 501 | 665 |
+| 40-44 | 0.1301 | 0.1208 | 0.1775 | 200 | 436 |
+| 44-48 | 0.1459 | 0.1134 | 0.1848 | 72 | 154 |
+
+**§8.3's prediction fails.** It said the ramp would sit entirely in the offset
+term with `obs` flat. Both ramp: `obs` 2.2x (0.066 -> 0.146) and `off` 3.5x
+(0.034 -> 0.121).
+
+**The geometry term is nonetheless real and large.** At `zeta ~ 0.9`, an
+`off` of 0.121 degrees is `dphi ~ 0.134`, which against 0.15-degree frames is
+**the predicted phi wrong by about nine tenths of a frame at the detector
+edge**, against a quarter of a frame at low angle. That is the
+rotation-direction counterpart of the in-plane 0.32 -> 0.98 px residual, and
+it is enough on its own to keep Lever 4 ahead of Stage C.
+
+**The `obs` ramp is confounded and is an upper bound, not an estimate.** A
+centroid needs two slices, and a broader reflection is likelier to reach two;
+singles go from 4 of 11 reflections at low angle to 436 of 636 (69%) at 40-44
+degrees. Wherever singles dominate, the `n >= 2` subset is selected toward the
+broad tail. The `obs n=2` / `obs n>2` split measures that directly: if slice
+count tracks width those columns separate, and the separation bounds the bias.
+
+A second confound, untested: the gate inherits `ibad == 0` from the profile
+log, so a tail slice that picks up a quality flag drops out -- truncating the
+rocking curve in the same direction as the original gate bug of §8.2.
+
+**What is settled either way:** `sigma(eps3)` flat to 1.08x across the inner 20
+degrees, the inverted `SIGMA_PHI` tile pattern, 3.38x -> 1.81x tile spread, and
+a prediction offset reaching ~0.9 frames at the edge. **What is not:** how much
+of the outer-shell rocking broadening is real, which the split decides.
