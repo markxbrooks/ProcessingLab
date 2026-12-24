@@ -443,3 +443,94 @@ further thaumatin variant, and the Eiger module-gap geometry that motivates
 the lever is detector-specific, so a Pilatus set tests whether the lever
 generalises at all. Until then `GAPFIT` stays a keyword, **default OFF**,
 with §2–§3's diagnosis and this verdict as the record for turning it on.
+
+## 10. Lever 4 is withdrawn: the premise was a scalar read as a profile
+
+### 10.1 What the original claim rested on
+
+Section "Lever 4, and what it is not" contrasted PL's radius-stratified
+positional residual
+
+```
+r 0-700     rms=0.32      r 1400-1900  rms=0.71
+r 700-1400  rms=0.48      r 1900-9999  rms=0.98
+```
+
+against "XDS 0.45-0.51 flat", and concluded PL has a radius-dependent
+positional defect that XDS does not.
+
+**XDS's 0.45-0.51 is not a radial profile.** It is
+`STANDARD DEVIATION OF SPOT POSITION (PIXELS)`, a single scalar printed once
+per INTEGRATE refinement block over all radii (CORRECT.LP reports 0.39 for
+the whole sweep). The comparison set a four-bin breakdown against a global
+average, which can only ever look like a ramp against a flat line.
+
+### 10.2 XDS's actual radial profile, from INTEGRATE.HKL
+
+Computed directly from XCAL/YCAL against XOBS/YOBS, radius from
+ORGX=2214.82, ORGY=2306.10, excluding records with no centroid
+(XOBS=YOBS=0). `<rad>` is the signed radial component of (obs - calc).
+
+```
+r(px)                 I/s>0            I/s>3            I/s>5           I/s>10
+                  rms  <rad>       rms  <rad>       rms  <rad>      rms  <rad>
+0-700           0.349  0.088     0.323  0.084     0.321  0.081    0.316  0.057
+700-1400        0.610  0.225     0.483  0.207     0.461  0.201    0.427  0.177
+1400-1900       1.024  0.280     0.650  0.175     0.806  0.170    0.783  0.083
+1900+           1.628  0.331     1.629  0.307     2.856  1.225    2.958  0.773
+```
+
+**XDS ramps with radius at every I/sigma threshold**, in the same direction
+and by a comparable or larger factor than PL. Against PL's strong-spot
+breakdown from the final blocks of the shipped sweep:
+
+```
+            PL (refinement spots)   XDS (I/s>3)
+r 0-700            0.33                0.323
+r 700-1400         0.48                0.483
+r 1400-1900        0.70                0.650
+r 1900+            0.91                1.629
+```
+
+The two agree to within a few hundredths in the three bins that carry
+statistics. Globally PL refines at xy 0.50-0.51 px per 25-frame block
+against XDS's 0.45-0.51 per block - the same number. There is no PL-specific
+radial defect to fix.
+
+Caveat on the matching: PL's bins are the spots PL selects for positional
+refinement, which is not identical to any single I/sigma cut on XDS's list.
+The conclusion does not hinge on the matching, because XDS's ramp is present
+at every threshold tried.
+
+### 10.3 The 3.13 px systematic offset was an unconverged early cycle
+
+The plan cited `r 1900-9999 (-3.13,0.89) n=6 rms=9.19` as "a systematic
+3.13 px radial offset, not scatter". That line comes from a **spot-range
+cycle**, before refinement converges. The shipped sweep shows the same
+transient - cycle 1 reads `r 1900-9999 (-13.16,1.75) n=8 rms=16.15` - and by
+the final 25-frame blocks the same bin reads `mean -0.08,-0.04` with
+n=63-90. PL's per-radius means are |mean| <= 0.13 px at every radius, and the
+per-block line reports `mean 0.00,-0.00 px` throughout.
+
+### 10.4 The sign is the other way round
+
+XDS ran with `SENSOR_THICKNESS=0.000000` (XYCORR.LP), i.e. no parallax
+correction at all. Consistent with that, XDS carries a small positive
+systematic radial offset that grows with radius (0.088 -> 0.225 -> 0.280 ->
+0.331 px at I/s>0), while PL's radial means stay within 0.13 px. PL's
+per-block refinement of DISTANCE/BEAM/TILT/TWIST appears to absorb the term
+that XDS leaves on the table.
+
+### 10.5 Consequence
+
+**Lever 4 is withdrawn.** The Stage 5 parallax premise is not supported on
+this data: both programs show the same growth of positional *scatter* with
+radius - which is expected, since outer spots are weaker and broader - and
+neither shows a systematic radial *offset* in PL's case, while XDS shows a
+larger one.
+
+This also removes the last standing argument for sequencing Lever 4 ahead of
+anything else. `PL_3D_EWALD_PROFILE_PLAN.md` section 8.4 item 1 and section
+9.5 both defer to Lever 4 as "a larger and independently measured defect";
+that deferral no longer has a basis, though it does not by itself revive
+Stage C, which lost on its own paired measurement.
