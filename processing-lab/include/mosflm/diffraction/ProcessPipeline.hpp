@@ -175,6 +175,31 @@ struct EpsLog {
     /// crossings of the same hkl in a 360-degree sweep stay separate.
     std::unordered_map<std::uint64_t, Rock> rock;
 
+    /// §9.3: does the in-plane *shape* vary along the rocking curve?
+    ///
+    /// Stage C slabbed the profile along ``eps3`` on the assumption that it
+    /// does, and §8.5b never tested that -- it measured the pooled *width*
+    /// in ``eps3``, which is a different thing. This accumulates the
+    /// ``eps1``/``eps2`` moments keyed by which ``eps3`` slab the slice falls
+    /// in, so the widths can be compared along the curve.
+    ///
+    /// Classed by the **slice's own** I/sigma, not the reflection's: a tail
+    /// slice holds only ``fraction`` of the reflection and is weaker by
+    /// construction, so outer slabs are systematically noisier and noise
+    /// inflates a second moment. Classing by the parent reflection would
+    /// leave that confound in place; classing by the slice removes it.
+    static constexpr int kSlab = 5;
+    static constexpr double kSlabDeg = 0.05;  ///< matches PROFILE EPS3's default
+    static constexpr int kShapeCls = 3;
+    /// ``[(tth * kSlab + slab) * kShapeCls + cls]``, each with w and the two
+    /// axes' first, second and quantisation moments.
+    std::vector<double> shape_w;
+    std::vector<double> shape_s;   ///< [slot][axis]
+    std::vector<double> shape_ss;  ///< [slot][axis]
+    std::vector<double> shape_q;   ///< [slot][axis]
+    std::vector<long long> shape_n;
+    std::vector<double> shape_tth;  ///< sum w*2theta, to check composition
+
     void add(const EpsLog& other);
     [[nodiscard]] bool empty() const;
     [[nodiscard]] static int axes() { return 3; }

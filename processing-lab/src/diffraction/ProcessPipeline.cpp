@@ -328,6 +328,40 @@ void accumulate_eps(
         ++log.nslice[static_cast<std::size_t>(sl)];
     }
 
+    // §9.3: the same slice's in-plane moments, keyed by its eps3 slab.
+    if (w_slice > 0.0 && slice_sigma > 0.0) {
+        const int k = static_cast<int>(std::lround(eps3 / EpsLog::kSlabDeg)) +
+                      EpsLog::kSlab / 2;
+        if (k >= 0 && k < EpsLog::kSlab) {
+            if (log.shape_w.empty()) {
+                const auto nslot = static_cast<std::size_t>(EpsLog::kTth) *
+                                   EpsLog::kSlab * EpsLog::kShapeCls;
+                log.shape_w.assign(nslot, 0.0);
+                log.shape_s.assign(nslot * 2, 0.0);
+                log.shape_ss.assign(nslot * 2, 0.0);
+                log.shape_q.assign(nslot * 2, 0.0);
+                log.shape_n.assign(nslot, 0);
+                log.shape_tth.assign(nslot, 0.0);
+            }
+            const double isig_slice = w_slice / slice_sigma;
+            const int cls = isig_slice < 8.0 ? 0 : (isig_slice < 25.0 ? 1 : 2);
+            const auto slot =
+                (static_cast<std::size_t>(tslot) * EpsLog::kSlab +
+                 static_cast<std::size_t>(k)) *
+                    EpsLog::kShapeCls +
+                static_cast<std::size_t>(cls);
+            log.shape_w[slot] += w_slice;
+            log.shape_tth[slot] += w_slice * tth;
+            ++log.shape_n[slot];
+            log.shape_s[slot * 2 + 0] += acc_e1s;
+            log.shape_ss[slot * 2 + 0] += acc_e1ss;
+            log.shape_q[slot * 2 + 0] += w_slice * q_e1;
+            log.shape_s[slot * 2 + 1] += acc_e2s;
+            log.shape_ss[slot * 2 + 1] += acc_e2ss;
+            log.shape_q[slot * 2 + 1] += w_slice * q_e2;
+        }
+    }
+
     // Stage B.2: one phi per slice, pooled per reflection across frames. A
     // slice with a non-positive weight carries no centroid information and
     // would drag the mean, so it is left out.
@@ -380,6 +414,26 @@ void EpsLog::add(const EpsLog& other) {
         q2[i] += other.q2[i];
     }
     n_zeta_skipped += other.n_zeta_skipped;
+    if (!other.shape_w.empty()) {
+        if (shape_w.empty()) {
+            shape_w.assign(other.shape_w.size(), 0.0);
+            shape_s.assign(other.shape_s.size(), 0.0);
+            shape_ss.assign(other.shape_ss.size(), 0.0);
+            shape_q.assign(other.shape_q.size(), 0.0);
+            shape_n.assign(other.shape_n.size(), 0);
+            shape_tth.assign(other.shape_tth.size(), 0.0);
+        }
+        for (std::size_t i = 0; i < shape_w.size(); ++i) {
+            shape_w[i] += other.shape_w[i];
+            shape_tth[i] += other.shape_tth[i];
+            shape_n[i] += other.shape_n[i];
+        }
+        for (std::size_t i = 0; i < shape_s.size(); ++i) {
+            shape_s[i] += other.shape_s[i];
+            shape_ss[i] += other.shape_ss[i];
+            shape_q[i] += other.shape_q[i];
+        }
+    }
     for (const auto& [key, src] : other.rock) {
         Rock& dst = rock[key];
         dst.w += src.w;
@@ -762,6 +816,106 @@ void write_eps_log(std::ostream& os, const EpsLog& log) {
                    << agg[static_cast<std::size_t>(t) * kCls +
                           static_cast<std::size_t>(c)]
                           .nref;
+            }
+            os << '\n';
+        }
+    }
+
+    // §9.3: the discriminating test for Stage C. If the in-plane width does
+    // not change along the rocking curve, an eps3-slabbed profile has nothing
+    // to model and its 5.0-sigma loss needs no further explanation.
+    if (!log.shape_w.empty()) {
+        os << "  --\n";
+        os << "  eps1 / eps2 vs position along the rocking curve (eps3 slab),"
+              "\n";
+        os << "  at fixed *slice* I/sigma -- a tail slice is weaker by "
+              "construction,\n";
+        os << "  so classing by the parent reflection would leave that "
+              "confound in.\n";
+        os << "  Flat along the slab axis = Stage C had nothing to model.\n";
+        for (int cls = 0; cls < EpsLog::kShapeCls; ++cls) {
+            const char* name = cls == 0 ? "lo (<8)"
+                                        : (cls == 1 ? "mid (8-25)" : "hi (>=25)");
+            // Pool over 2theta within the class; also report the
+            // weighted-mean 2theta per slab so a composition shift along the
+            // slab axis cannot be mistaken for a shape change.
+            double w[EpsLog::kSlab] = {};
+            double tth[EpsLog::kSlab] = {};
+            double s1[EpsLog::kSlab] = {};
+            double ss1[EpsLog::kSlab] = {};
+            double q1[EpsLog::kSlab] = {};
+            double s2[EpsLog::kSlab] = {};
+            double ss2[EpsLog::kSlab] = {};
+            double q2[EpsLog::kSlab] = {};
+            long long nn[EpsLog::kSlab] = {};
+            for (int t = 0; t < EpsLog::kTth; ++t) {
+                for (int k = 0; k < EpsLog::kSlab; ++k) {
+                    const auto slot =
+                        (static_cast<std::size_t>(t) * EpsLog::kSlab +
+                         static_cast<std::size_t>(k)) *
+                            EpsLog::kShapeCls +
+                        static_cast<std::size_t>(cls);
+                    w[k] += log.shape_w[slot];
+                    tth[k] += log.shape_tth[slot];
+                    nn[k] += log.shape_n[slot];
+                    s1[k] += log.shape_s[slot * 2 + 0];
+                    ss1[k] += log.shape_ss[slot * 2 + 0];
+                    q1[k] += log.shape_q[slot * 2 + 0];
+                    s2[k] += log.shape_s[slot * 2 + 1];
+                    ss2[k] += log.shape_ss[slot * 2 + 1];
+                    q2[k] += log.shape_q[slot * 2 + 1];
+                }
+            }
+            long long tot = 0;
+            for (const long long v : nn) {
+                tot += v;
+            }
+            if (tot == 0) {
+                continue;
+            }
+            os << "  slice I/sigma " << name << '\n';
+            os << "  " << std::left << std::setw(12) << "slab" << std::right;
+            for (int k = 0; k < EpsLog::kSlab; ++k) {
+                std::ostringstream lab;
+                lab << std::showpos << (k - EpsLog::kSlab / 2);
+                os << std::setw(11) << lab.str();
+            }
+            os << '\n';
+            const auto line = [&](const char* tag, const double* ss,
+                                  const double* sm, const double* qq) {
+                os << "  " << std::left << std::setw(12) << tag << std::right
+                   << std::fixed << std::setprecision(4);
+                for (int k = 0; k < EpsLog::kSlab; ++k) {
+                    if (w[k] <= 1.0) {
+                        os << std::setw(11) << "-";
+                        continue;
+                    }
+                    const double mean = sm[k] / w[k];
+                    const double var = ss[k] / w[k] - mean * mean - qq[k] / w[k];
+                    if (var <= 0.0) {
+                        os << std::setw(11) << "-";
+                        continue;
+                    }
+                    os << std::setw(11) << std::sqrt(var);
+                }
+                os << '\n';
+            };
+            line("eps1", ss1, s1, q1);
+            line("eps2", ss2, s2, q2);
+            os << "  " << std::left << std::setw(12) << "mean 2theta"
+               << std::right << std::fixed << std::setprecision(2);
+            for (int k = 0; k < EpsLog::kSlab; ++k) {
+                if (w[k] <= 1.0) {
+                    os << std::setw(11) << "-";
+                } else {
+                    os << std::setw(11) << tth[k] / w[k];
+                }
+            }
+            os << '\n';
+            os << "  " << std::left << std::setw(12) << "slices"
+               << std::right;
+            for (int k = 0; k < EpsLog::kSlab; ++k) {
+                os << std::setw(11) << nn[k];
             }
             os << '\n';
         }

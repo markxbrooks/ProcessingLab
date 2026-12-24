@@ -716,7 +716,8 @@ leading edge of the curve and its centre. **The probe never tested the
 premise Stage C was built on**, and the Stage B.2 commit message asserting
 that `eps3` flatness motivated Stage C overstated what had been measured.
 
-Two mechanisms fit the inner-shell signature; they are not separated yet.
+Two mechanisms were proposed here, and **§9.5 refutes the first and makes
+the second unnecessary**. They are kept for the record:
 
 1. **There is no shape variation along the curve to capture**, so slabbing
    only fragments a coherent learner population and adds variance. Against
@@ -730,11 +731,9 @@ Two mechanisms fit the inner-shell signature; they are not separated yet.
    signature, and the predictor's own `min_zeta = 0.05` guard exists because
    of the same instability.
 
-**The discriminating test is cheap and should come before anyone revisits
-this:** measure `sigma(eps1)` and `sigma(eps2)` *as a function of the `eps3`
-slab*, which is one more aggregation key on the §8.5c machinery. If the
-in-plane width does not vary along the rocking curve, Stage C has nothing to
-model whatever `zeta` does, and should stay dead.
+**The discriminating test** is `sigma(eps1)` and `sigma(eps2)` as a function
+of the `eps3` slab, one more aggregation key on the §8.5c machinery. It was
+run; see §9.5.
 
 ### 9.4 Status
 
@@ -748,3 +747,82 @@ Standing after Stages A-C: the `eps3` **coordinate** is well founded
 are not reflection-invariant at all (§8.5c), and Stage D stays unavailable.
 The remaining case for Lever 4 rests on the in-plane 0.32 -> 0.98 px
 residual, measured independently of this probe.
+
+## 9.5 The discriminating test: there *is* shape variation, and it is in `eps1` only
+
+`sigma(eps1)` and `sigma(eps2)` accumulated against which `eps3` slab the
+slice falls in, classed by the **slice's own** I/sigma -- a tail slice holds
+only `fraction` of its reflection and is weaker by construction, so outer
+slabs are systematically noisier, and classing by the parent reflection would
+leave exactly the noise-inflates-a-second-moment confound that already cost
+two retractions in §8.5. Full sweep, 2400 frames; slab width 0.05 degrees,
+matching `PROFILE EPS3`'s default.
+
+| slice I/sigma 8-25 | -2 | -1 | +0 | +1 | +2 |
+|---|---|---|---|---|---|
+| `sigma(eps1)` | 0.0197 | 0.0171 | **0.0157** | 0.0171 | 0.0204 |
+| `sigma(eps2)` | 0.0175 | 0.0178 | 0.0181 | 0.0183 | 0.0192 |
+| mean 2theta | 13.52 | 14.95 | 15.37 | 14.85 | 13.40 |
+| slices | 15166 | 43222 | 55642 | 41914 | 15821 |
+
+| wing / centre | lo (<8) | mid (8-25) | hi (>=25) |
+|---|---|---|---|
+| `eps1` | **1.44** | **1.28** | **1.16** |
+| `eps2` | 1.06 | 1.01 | 0.90 |
+
+### What it says
+
+1. **`eps1` genuinely varies along the rocking curve.** Narrowest at the
+   curve centre, broader in both wings, by 16-44% depending on class. The
+   two wings agree to 2-3% in the lo and mid classes, so it is a symmetric
+   function of position on the curve, which is what a real effect should look
+   like and what an indexing or origin error would not.
+2. **`eps2` does not** -- wing/centre 1.06, 1.01, 0.90, with no consistent
+   sign. The variation is tangential, not radial.
+3. **The 2theta composition works *against* the finding.** The centre slabs
+   carry the *highest* mean 2theta (15.37 against 13.5 in the wings) and
+   §8.5c shows `eps1` growing with 2theta, so composition alone would make
+   the centre slab the broadest. It is the narrowest. The true effect is
+   larger than the table shows.
+4. **The 12-frame asymmetry was noise.** The shakedown read the mid class as
+   a monotone rise (0.0186, 0.0185, 0.0174, 0.0213, 0.0233), which suggested
+   the slabs were centred half a slab off the true curve centre -- plausible,
+   since §8.5b measured the prediction offset at 0.025 degrees, exactly half a
+   slab width. The sweep is a clean symmetric V, so **that hypothesis is
+   withdrawn**: the slab origin is not misplaced.
+
+### So §9.3 mechanism 1 is refuted and mechanism 2 is not needed
+
+Stage C had real signal to model. The reason it still lost at 5.0 sigma is a
+**signal-against-variance trade, and the table predicts its sign**:
+
+- the signal is **modest and confined to one axis** -- `eps1` only, 1.16-1.44
+  wing/centre -- while slabbing dilutes the learners behind the *whole* 2D
+  profile fivefold, so most of the cost buys nothing;
+- the signal is **smallest where PL did the most damage**. The `hi` class,
+  which sits at mean 2theta 7-11 degrees, has the smallest variation (1.16),
+  and §9.2 found the profile R-meas degradation worst at the inner shells
+  (+7.0% against +1.0% outer). Least to gain, same cost to pay.
+
+That is a complete account of the §9.2 signature without invoking `zeta`
+conditioning at all. `zeta` may still be ill-conditioned near the beam -- the
+predictor's `min_zeta` guard exists for it -- but it is not needed to explain
+Stage C's loss and this test gives no evidence for it either way.
+
+### What would be worth trying instead
+
+**Model the broadening parametrically rather than by splitting learners.**
+The measured effect is one monotone function -- tangential width growing with
+`|eps3|`, by about 30% at +-2 slabs -- which is one or two parameters, against
+a fivefold learner dilution for the same information. That keeps the whole
+learner population behind one shape and stretches it along `eps1` by
+`f(|eps3|)`, exactly as `PROFILE WIDTHNORM` stretches radially by a measured
+`sigma` curve.
+
+It is a well-posed follow-up, and it is **not** a recommendation. §9.2's
+effect is 2.7% on profile R-meas overall; the parametric version would
+recover at most the part of that attributable to shape mismatch along the
+curve, against a lever (`GAPFIT`) that bought 1.3-1.6 sigma and was still
+judged below the bar. Before building it, the honest comparison is against
+Lever 4 of the paired plan, whose in-plane 0.32 -> 0.98 px residual is a
+larger and independently measured defect.
