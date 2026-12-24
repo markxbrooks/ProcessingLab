@@ -1206,6 +1206,31 @@ void ControlSession::apply_keyword(
         }
         return;
     }
+    if (key == "DIVBOX") {
+        // The regional half-box map is measured from strong spots, which sit
+        // at low resolution, so its outer tiles go unsampled and inherit an
+        // inner tile's box with no radial growth. ON fills them by scaling
+        // the nearest measured tile along the divergence gradient
+        // |r|^2 / D instead. Only the ratio is used, so sigma_D cancels --
+        // which it must, since AUTOSIGMA back-derives sigma_D from the same
+        // spot sigma the map is built from.
+        //
+        // OFF (default) is the historical flat copy.
+        if (args.empty()) {
+            throw std::invalid_argument("CONTROL DIVBOX needs ON or OFF");
+        }
+        const std::string u = upper(args[0]);
+        if (u == "OFF" || u == "NO" || u == "FALSE" || u == "0") {
+            state_.divbox_gradient = false;
+            return;
+        }
+        if (u != "ON" && u != "YES" && u != "TRUE" && u != "1") {
+            throw std::invalid_argument("CONTROL DIVBOX needs ON or OFF");
+        }
+        state_.divbox_gradient = true;
+        return;
+    }
+
     if (key == "GAPFIT") {
         // Keep a peak box clipped by a module gap (or any DEFPIX-masked
         // pixel) and measure it with the profile column, which fits over the
@@ -4286,6 +4311,12 @@ ControlGoResult ControlSession::go(
                 }
             }
             est.set_beam_radial(bcol, brow, 32, rmax);
+            if (state_.divbox_gradient) {
+                est.set_divergence_gradient(
+                    gdet.distance_mm,
+                    std::max(gdet.pixel_size_x_mm, 1e-9)
+                );
+            }
         }
         for (std::size_t k = 0; k < probe.size(); ++k) {
             if (!probe[k].ok) {
@@ -4401,7 +4432,14 @@ ControlGoResult ControlSession::go(
                     hi = std::max(hi, hbox);
                 }
                 std::cout << " [" << 2 * lo + 1 << ".." << 2 * hi + 1
-                          << " px]\n";
+                          << " px]";
+                // Say which fill the unsampled tiles got, so a run is not
+                // ambiguous about it.
+                std::cout << (state_.divbox_gradient
+                                  ? " (DIVBOX: unsampled tiles scaled along"
+                                    " |r|^2/D)"
+                                  : "")
+                          << "\n";
             }
             const auto ap =
                 state_.half_box_map

@@ -337,6 +337,25 @@ public:
     ) const;
     /// Peak half-box per detector tile (same grid as :meth:`set_grid`).
     [[nodiscard]] std::optional<HalfBoxMap> half_box_map() const;
+    /// Fill the unsampled tiles of :meth:`half_box_map` by scaling the
+    /// nearest measured tile along the beam-divergence gradient, instead of
+    /// copying its value flat.
+    ///
+    /// The strong spots the map is built from sit at low resolution -- on
+    /// thaumatin 1797 of them over 25 frames -- so the outer tiles are not
+    /// sampled and inherit an inner tile's box unchanged, with no radial
+    /// growth at all. An angular spread sigma_D subtends sigma_D * |r|
+    /// perpendicular to the diffracted beam, and the detector is inclined to
+    /// that beam by 2theta, so the radial footprint on the panel is
+    /// sigma_D * |r| / cos(2theta) = sigma_D * |r|^2 / D. Only the ratio of
+    /// that term between two tiles is used, so sigma_D itself cancels --
+    /// which matters here, because PL's sigma_D is back-derived from the
+    /// measured spot sigma by AUTOSIGMA and so carries no independent
+    /// information about the box.
+    ///
+    /// Requires :meth:`set_beam_radial` for the beam centre. Passing a
+    /// non-positive distance or pixel size leaves the flat copy in place.
+    void set_divergence_gradient(double distance_mm, double pixel_mm);
 
 private:
     struct Acc {
@@ -362,6 +381,10 @@ private:
     int det_h_{0};
     std::optional<RotationAxisLine> axis_;
     double max_distance_{1.0};
+    /// Crystal-to-detector distance and pixel size for the divergence
+    /// gradient; <= 0 keeps the historical flat fill.
+    double div_distance_mm_{0.0};
+    double div_pixel_mm_{0.0};
     [[nodiscard]] double enclosed_fraction(const Acc& acc, int half_box) const;
 };
 

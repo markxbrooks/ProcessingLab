@@ -892,6 +892,13 @@ int HalfBoxMap::at(double col, double row) const {
     return half_box[static_cast<std::size_t>(iy * n_bins_x + ix)];
 }
 
+void SpotExtentEstimator::set_divergence_gradient(
+    double distance_mm, double pixel_mm
+) {
+    div_distance_mm_ = distance_mm;
+    div_pixel_mm_ = pixel_mm;
+}
+
 std::optional<HalfBoxMap> SpotExtentEstimator::half_box_map() const {
     if (nx_ < 1 || ny_ < 1 || grid_.empty() || det_w_ < 1 || det_h_ < 1) {
         return std::nullopt;
@@ -937,7 +944,38 @@ std::optional<HalfBoxMap> SpotExtentEstimator::half_box_map() const {
                        std::abs(bx - ix) + std::abs(by - iy);
             }
         );
-        map.half_box[i] = map.half_box[static_cast<std::size_t>(near)];
+        const int near_half = map.half_box[static_cast<std::size_t>(near)];
+        map.half_box[i] = near_half;
+
+        // Scale along the divergence gradient rather than copying flat. g(r)
+        // is the radial footprint of a fixed angular spread, |r|^2 / D; only
+        // its ratio is used so sigma_D cancels. Shrinking is permitted as
+        // well as growing: an unsampled tile nearer the beam than its
+        // reference genuinely subtends less.
+        if (div_distance_mm_ > 0.0 && div_pixel_mm_ > 0.0 &&
+            rad_max_ > 0.0) {
+            const auto g_of = [&](std::size_t tile) {
+                const int tx = static_cast<int>(tile) % nx_;
+                const int ty = static_cast<int>(tile) / nx_;
+                const double col = (static_cast<double>(tx) + 0.5) *
+                                   static_cast<double>(det_w_) /
+                                   static_cast<double>(nx_);
+                const double row = (static_cast<double>(ty) + 0.5) *
+                                   static_cast<double>(det_h_) /
+                                   static_cast<double>(ny_);
+                const double r_mm =
+                    std::hypot(col - rad_bx_, row - rad_by_) * div_pixel_mm_;
+                const double r_abs = std::hypot(div_distance_mm_, r_mm);
+                return r_abs * r_abs / div_distance_mm_;
+            };
+            const double g_near = g_of(static_cast<std::size_t>(near));
+            if (g_near > 0.0) {
+                const double scaled =
+                    static_cast<double>(near_half) * g_of(i) / g_near;
+                map.half_box[i] =
+                    std::clamp(static_cast<int>(std::lround(scaled)), 2, 14);
+            }
+        }
     }
     return map;
 }

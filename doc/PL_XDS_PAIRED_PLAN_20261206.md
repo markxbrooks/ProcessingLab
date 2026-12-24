@@ -687,3 +687,78 @@ one such burst the committed baseline measured 174.9 s where it had measured
 17.0 s, and an intermediate reading of 1878.9 s led to this change being
 reverted once on data that the control run then invalidated. Any timing here
 needs a control run from the same minutes, and a load check beside it.
+
+## 13. DIVBOX: sigma_D in the in-plane box sizing -- not accepted
+
+### 13.1 What it does, and why it is a gradient and not a magnitude
+
+The regional half-box map is measured from strong spots, which sit at low
+resolution: 1797 of them over 25 frames on thaumatin. Its outer tiles are
+therefore unsampled, and `SpotExtentEstimator::half_box_map` filled them by
+copying the nearest measured tile **flat** -- no radial growth at all.
+
+`DIVBOX ON` instead scales the nearest measured tile along the divergence
+gradient. An angular spread sigma_D subtends sigma_D * |r| perpendicular to
+the diffracted beam, and the panel is inclined to that beam by 2theta, so the
+radial footprint is sigma_D * |r| / cos(2theta) = sigma_D * |r|^2 / D.
+
+Only the **ratio** of that term between two tiles is used, so sigma_D
+cancels. That is deliberate and necessary: PL does not measure beam
+divergence independently. The run log reads
+
+```
+BEAM_DIVERGENCE_E.S.D.= 0.000  (DIVERGENCE not set)
+AUTOSIGMA: SIGMAB=0.024 deg from spot sigma 0.70 px (DIVH=DIVV=0.048)
+```
+
+so sigma_D is back-derived from the same spot sigma the box map is built
+from. Sizing the box from its magnitude would feed the box's own input
+measurement back into itself. A 3-sigma_D box also comes out at 3.35-5.05 px
+against the measured map's 5-9 px, i.e. smaller everywhere, with a
+centre-to-edge gradient of 1.51x against the 3.3x that the sigma(eps1)
+widths of PL_3D_EWALD_PROFILE_PLAN 8.5c actually show. Divergence geometry
+accounts for under half the real broadening.
+
+### 13.2 The paired verdict
+
+Both 2400-frame sweeps from one binary; only the DIVBOX line differs.
+
+```
+REGIONAL BOX off:  5x5 half-box map [5..9 px]
+REGIONAL BOX on:   5x5 half-box map [5..11 px] (scaled along |r|^2/D)
+preds/integrated   off 8899156 / 1452871     on 8937147 / 1445873
+```
+
+| Rfree             | off      | on       | delta     | sigma | worse |
+|-------------------|----------|----------|-----------|-------|-------|
+| 1.30 A            | 0.18788  | 0.18892  | +0.00105  | 1.76  | 3/4   |
+| 1.50 A            | 0.17650  | 0.17620  | -0.00030  | 3.67  | 0/4   |
+| native-sum 1.30 A | 0.19290  | 0.19323  | +0.00033  | 0.51  | 2/4   |
+
+**The two cutoffs disagree in sign**, and the disagreement is the finding.
+DIVBOX only enlarges outer tiles, so it is most active at 1.30 A -- and 1.30 A
+is the arm that got worse, by 1.76 sigma in 3 of 4 free sets. At 1.50 A the
+outer shells are largely excluded, so the change should barely act there; a
+3.67-sigma improvement at the cutoff where the lever is least active is more
+readily explained by refinement drift than by the box. Integration feeds
+positional refinement, which feeds prediction, and the counters confirm the
+drift: predictions moved +0.43% and integrated **fell** 0.48% despite the
+larger boxes, consistent with wider boxes marking more overlaps and
+rejecting more slices.
+
+So: not accepted, and `DIVBOX` ships default OFF. The keyword and the
+gradient fill are kept, as `GAPFIT` and `PROFILE EPS3` were, so the
+measurement can be repeated on another detector without rebuilding it.
+
+A note on the control: unlike Stage C, the native-sum arm is **not** expected
+to read 0.0000 here. The box feeds the summation column as much as the
+profile column, so a small movement there is the lever acting, not a leak.
+At 0.51 sigma it says the summation column barely noticed.
+
+### 13.3 What would change the verdict
+
+The gradient is right in direction and too shallow in magnitude. The honest
+next step is not a bigger sigma_D coefficient but a **measured** outer-tile
+box: the strong-spot population that builds the map stops at low resolution,
+and no model of divergence recovers what it does not sample. A finer grid
+than 5x5 would not help either -- it would subdivide the same 1797 spots.

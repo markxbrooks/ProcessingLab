@@ -274,6 +274,10 @@ struct ControlState {
     /// clipped slice to be kept and measured by the profile column alone.
     /// 1.0 (default) is the historical MOSFLM-strict cull.
     double min_valid_peak_frac{1.0};
+    /// DIVBOX: fill unsampled tiles of the regional half-box map along the
+    /// beam-divergence gradient instead of copying the nearest measured tile
+    /// flat. Default off; the flat copy is the historical behaviour.
+    bool divbox_gradient{false};
     /// EPSPROBE: measure the spot width in XDS's standard reflection
     /// coordinates and print it per 2theta bin and detector tile. Diagnostic
     /// only; Stage B of ``doc/PL_3D_EWALD_PROFILE_PLAN.md``.
