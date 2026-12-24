@@ -534,3 +534,58 @@ anything else. `PL_3D_EWALD_PROFILE_PLAN.md` section 8.4 item 1 and section
 9.5 both defer to Lever 4 as "a larger and independently measured defect";
 that deferral no longer has a basis, though it does not by itself revive
 Stage C, which lost on its own paired measurement.
+
+## 11. What profile fitting is worth, measured on the shipped configuration
+
+Four levers have now been tested against paired four-set Rfree and the score
+is three rejections and one marginal pass. That invites the question none of
+them asked: what does the profile column contribute in the first place?
+
+The Stage C `off` arm *is* the shipped `pl_wn` configuration, so its
+`pointless.mtz` serves both arms of a perfectly paired test. Only the
+Aimless intensity mode differs -- `INTENSITIES SUMMATION` against
+`INTENSITIES COMBINE` -- with identical scaling, identical resolution cuts
+and the same four free sets.
+
+| Rfree          | summation | combined | delta    | sigma | better |
+|----------------|-----------|----------|----------|-------|--------|
+| 1.30 A         | 0.19380   | 0.18788  | -0.00592 | 15.2  | 4/4    |
+| 1.50 A         | 0.17955   | 0.17650  | -0.00305 |  6.5  | 4/4    |
+
+Confirmed independently on the `pl_reach20` pair (same correct.mtz, same
+scaling, LOW 19.7): -0.00545 at 20.0 sigma and -0.00272 at 10.6 sigma, 4/4
+at both cutoffs.
+
+**Profile fitting is worth about twenty times the best lever tested.**
+GAPFIT, the only one that passed anything, bought 0.0003 at 1.3-1.6 sigma.
+
+### 11.1 Where it pays, and where it costs
+
+Aimless R-meas from the same two merges:
+
+```
+              all     inner    outer
+summation    0.182    0.057    2.163
+combined     0.169    0.065    1.562
+```
+
+Profile fitting is *worse* at the inner shells and 28% better at the outer.
+That is the expected trade, and it is why `INTENSITIES COMBINE` is the right
+mode: Aimless takes summation where counting statistics are already good and
+profile where they are not. Used alone it would be a large regression --
+`pl_pro` (profile-only, unscaled) refines to a mean Rfree of 0.2238 against
+`pl_lownat`'s 0.1926, though those two come from different correct.mtz files
+so read the sign and not the magnitude.
+
+### 11.2 Reconciling this with "PL's profile column trails DIALS 2.23x"
+
+Both are true and they are different claims. The 2.23x is PL's profile
+R-meas *relative to DIALS's* on the strongest intensity decile -- headroom
+against a competitor. It says nothing about whether profile fitting helps PL
+against its own summation column, which this measures: decisively yes.
+
+The consequence for sequencing is that the remaining gap in the profile
+column is competitive, not absolute. Four levers aimed at a feature that is
+already contributing -0.006 to Rfree returned nothing above 1.6 sigma, which
+is the signature of a feature near its useful ceiling on this data rather
+than a broken one.
