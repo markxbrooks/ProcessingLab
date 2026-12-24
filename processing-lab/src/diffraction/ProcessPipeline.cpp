@@ -339,6 +339,10 @@ void accumulate_eps(
     }
 
     double w_slice = 0.0;
+    double acc_e1s = 0.0;
+    double acc_e1ss = 0.0;
+    double acc_e2s = 0.0;
+    double acc_e2ss = 0.0;
     for (int dr = -half; dr <= half; ++dr) {
         for (int dc = -half; dc <= half; ++dc) {
             double e1v = 0.0;
@@ -349,6 +353,10 @@ void accumulate_eps(
             const double b = m.bg_a * dc + m.bg_b * dr + m.bg_c;
             const double v = static_cast<double>(pxv(c0 + dc, r0 + dr)) - b;
             w_slice += v;
+            acc_e1s += v * e1v;
+            acc_e1ss += v * e1v * e1v;
+            acc_e2s += v * e2v;
+            acc_e2ss += v * e2v * e2v;
             const double e[3] = {e1v, e2v, eps3};
             const double q[3] = {q_e1, q_e2, q_e3};
             for (const int sl : slots) {
@@ -379,6 +387,12 @@ void accumulate_eps(
         rk.wphi += w_slice * phi_mid_deg;
         rk.wphi2 += w_slice * phi_mid_deg * phi_mid_deg;
         rk.sig2 += slice_sigma * slice_sigma;
+        rk.e1s += acc_e1s;
+        rk.e1ss += acc_e1ss;
+        rk.e1q += w_slice * q_e1;
+        rk.e2s += acc_e2s;
+        rk.e2ss += acc_e2ss;
+        rk.e2q += w_slice * q_e2;
         rk.zeta = f.zeta;
         rk.phi_calc = phi_calc_deg;
         rk.osc = osc_deg;
@@ -420,6 +434,12 @@ void EpsLog::add(const EpsLog& other) {
         dst.wphi += src.wphi;
         dst.wphi2 += src.wphi2;
         dst.sig2 += src.sig2;
+        dst.e1s += src.e1s;
+        dst.e1ss += src.e1ss;
+        dst.e1q += src.e1q;
+        dst.e2s += src.e2s;
+        dst.e2ss += src.e2ss;
+        dst.e2q += src.e2q;
         dst.n += src.n;
         dst.zeta = src.zeta;
         dst.phi_calc = src.phi_calc;
@@ -688,6 +708,101 @@ void write_eps_log(std::ostream& os, const EpsLog& log) {
                     }
                     const double num = pass == 0 ? a.w_var : a.w_off2;
                     os << std::setw(9) << std::sqrt(std::max(0.0, num / a.w));
+                }
+            }
+            for (int c = 0; c < kCls; ++c) {
+                os << std::setw(10)
+                   << agg[static_cast<std::size_t>(t) * kCls +
+                          static_cast<std::size_t>(c)]
+                          .nref;
+            }
+            os << '\n';
+        }
+    }
+
+    // Stage B.2c: eps1 / eps2 stratified by the same I/sigma. Section 8.2's
+    // pooled 2.4x ramps are the numbers that rule out Stage D, and the
+    // equivalent pooled eps3 ramp turned out to be population mix, so they
+    // have to be re-read the same way before that conclusion can stand.
+    //
+    // Unlike eps3 these are within-slice spatial moments, so the raw sums are
+    // pooled across the reflections of a class and the width taken from the
+    // pooled moments -- the same estimator as the 2theta table above, only
+    // split by class.
+    if (!log.rock.empty()) {
+        constexpr int kCls = 3;
+        struct Agg {
+            double w{0.0};
+            double s[2]{0.0, 0.0};
+            double ss[2]{0.0, 0.0};
+            double q[2]{0.0, 0.0};
+            long long nref{0};
+        };
+        std::vector<Agg> agg(
+            static_cast<std::size_t>(EpsLog::kTth) * kCls
+        );
+        for (const auto& [key, rk] : log.rock) {
+            (void)key;
+            if (rk.w <= 0.0 || rk.sig2 <= 0.0) {
+                continue;
+            }
+            const double isig = rk.w / std::sqrt(rk.sig2);
+            const int cls = isig < 8.0 ? 0 : (isig < 25.0 ? 1 : 2);
+            const auto us =
+                static_cast<std::size_t>(
+                    std::clamp(rk.tslot, 0, EpsLog::kTth - 1)
+                ) * kCls + static_cast<std::size_t>(cls);
+            Agg& a = agg[us];
+            a.w += rk.w;
+            a.s[0] += rk.e1s;
+            a.ss[0] += rk.e1ss;
+            a.q[0] += rk.e1q;
+            a.s[1] += rk.e2s;
+            a.ss[1] += rk.e2ss;
+            a.q[1] += rk.e2q;
+            ++a.nref;
+        }
+        os << "  --\n";
+        os << "  eps1 / eps2 by the same I/sigma classes, "
+              "quantisation removed.\n";
+        os << "  " << std::left << std::setw(10) << "bin" << std::right
+           << std::setw(9) << "e1 lo" << std::setw(9) << "e1 mid"
+           << std::setw(9) << "e1 hi" << std::setw(9) << "e2 lo"
+           << std::setw(9) << "e2 mid" << std::setw(9) << "e2 hi"
+           << std::setw(10) << "n lo" << std::setw(10) << "n mid"
+           << std::setw(10) << "n hi" << '\n';
+        for (int t = 0; t < EpsLog::kTth; ++t) {
+            long long total = 0;
+            for (int c = 0; c < kCls; ++c) {
+                total += agg[static_cast<std::size_t>(t) * kCls +
+                             static_cast<std::size_t>(c)]
+                             .nref;
+            }
+            if (total == 0) {
+                continue;
+            }
+            std::ostringstream lab;
+            lab << std::fixed << std::setprecision(0)
+                << static_cast<double>(t) * EpsLog::kTthStep << "-"
+                << static_cast<double>(t + 1) * EpsLog::kTthStep;
+            os << "  " << std::left << std::setw(10) << lab.str()
+               << std::right << std::fixed << std::setprecision(4);
+            for (int ax = 0; ax < 2; ++ax) {
+                for (int c = 0; c < kCls; ++c) {
+                    const Agg& a = agg[static_cast<std::size_t>(t) * kCls +
+                                       static_cast<std::size_t>(c)];
+                    if (a.nref == 0 || a.w <= 1.0) {
+                        os << std::setw(9) << "-";
+                        continue;
+                    }
+                    const double mean = a.s[ax] / a.w;
+                    const double var =
+                        a.ss[ax] / a.w - mean * mean - a.q[ax] / a.w;
+                    if (var <= 0.0) {
+                        os << std::setw(9) << "-";
+                        continue;
+                    }
+                    os << std::setw(9) << std::sqrt(var);
                 }
             }
             for (int c = 0; c < kCls; ++c) {

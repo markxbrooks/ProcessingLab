@@ -409,10 +409,11 @@ which is the part worth remembering.
    **Stage D (retiring `PROFILE WIDTHNORM`) is not available** on this
    evidence; the radial transform is still doing work `eps`-space does not.
 
-   **Superseded by §8.5b.** These are pooled numbers, and the equivalent
-   pooled `eps3` ramp turned out to be population mix. Stratifying
-   `eps1`/`eps2` by I/sigma is the same one-key change and must be done before
-   Stage D is ruled out either way.
+   **Confirmed by §8.5c**, which was run precisely because the equivalent
+   pooled `eps3` ramp turned out to be population mix. Stratified by I/sigma
+   these ramps sharpen rather than dissolve -- 2.10x and 1.77x in the strong
+   class over 0-20 degrees -- so the conclusion stands on stronger evidence
+   than it had.
 4. **§7's first failure condition is partly met**, and the plan says what to
    do about it: do not patch per-2theta widths into `eps`-space. Fix the
    geometry first, then re-measure.
@@ -563,12 +564,66 @@ residual is not evidence of physics.
 only across the inner 20. That is the single strongest result this plan has
 produced, and it was hidden by a mix effect.
 
-**It also puts §8.2's `eps1`/`eps2` conclusion in doubt.** Those 2.4x and 2.3x
-ramps are pooled numbers from the same population, measured the same way, and
-are now suspect for exactly the same reason. **§8.4 item 3 -- that Stage D is
-unavailable because `eps1`/`eps2` do not go flat -- cannot stand on the
-evidence as it is.** Stratifying the `eps1`/`eps2` moments by I/sigma is the
-same one-key change and should be done before Stage D is ruled out.
+**It also put §8.2's `eps1`/`eps2` conclusion in doubt**, since those 2.4x and
+2.3x ramps are pooled numbers from the same population measured the same way.
+§8.5c settles that, and the answer is the opposite one.
+
+#### §8.5c `eps1` / `eps2` stratified: the ramp is real
+
+The `eps1`/`eps2` moments are within-slice *spatial* moments, so unlike
+`eps3` they are accumulated per voxel and the reflection's I/sigma is not
+known until the sweep ends. Rather than bin them on a slice-level proxy --
+which runs about `sqrt(n)` above the pooled value and would not be comparable
+with §8.5b -- they are carried on the `Rock` map and classified at write time
+with the identical `w / sqrt(sig2)`. Full sweep, 2400 frames.
+
+| 2theta | e1 lo | e1 mid | e1 hi | e2 lo | e2 mid | e2 hi | n lo | n mid | n hi |
+|---|---|---|---|---|---|---|---|---|---|
+| 0-4 | 0.0207 | 0.0120 | 0.0115 | 0.0259 | 0.0128 | 0.0113 | 217 | 363 | 371 |
+| 4-8 | 0.0201 | 0.0131 | 0.0118 | 0.0197 | 0.0133 | 0.0115 | 2953 | 4940 | 1895 |
+| 8-12 | 0.0205 | 0.0152 | 0.0150 | 0.0212 | 0.0163 | 0.0149 | 7257 | 14965 | 2665 |
+| 12-16 | 0.0230 | 0.0178 | 0.0183 | 0.0235 | 0.0190 | 0.0176 | 12604 | 29158 | 6546 |
+| 16-20 | 0.0245 | 0.0213 | 0.0242 | 0.0260 | 0.0221 | 0.0200 | 37218 | 41756 | 2212 |
+| 20-24 | 0.0267 | 0.0257 | 0.0359 | 0.0280 | 0.0247 | 0.0217 | 82821 | 30450 | 288 |
+| 24-28 | 0.0288 | 0.0291 | 0.0453 | 0.0294 | 0.0265 | 0.0218 | 128965 | 20244 | 42 |
+| 28-32 | 0.0314 | 0.0331 | 0.0475 | 0.0302 | 0.0270 | 0.0237 | 181839 | 5440 | 6 |
+| 32-36 | 0.0347 | 0.0382 | - | 0.0310 | 0.0274 | - | 213019 | 436 | 1 |
+| 36-40 | 0.0373 | 0.0341 | - | 0.0312 | 0.0218 | - | 212459 | 6 | 2 |
+| 40-44 | 0.0388 | - | - | 0.0301 | - | - | 121316 | 0 | 0 |
+| 44-48 | 0.0379 | - | - | 0.0274 | - | - | 38977 | 0 | 0 |
+
+Beyond 20-24 degrees the `hi` class holds 288, 42, 6, 1 reflections; read it
+only to 16-20, where it holds 2212.
+
+| ramp, 0-20 degrees | lo | mid | hi |
+|---|---|---|---|
+| `eps1` | 1.18x | 1.77x | **2.10x** |
+| `eps2` | 1.00x | 1.73x | **1.77x** |
+| `eps3` (§8.5b, 0-36) | 1.91x | **1.16x** | 1.59x |
+
+**Stratification removes the `eps3` ramp and sharpens the `eps1`/`eps2`
+ramps.** They do not merely survive: they are *steepest in the strong class*,
+2.10x and 1.77x where the weak class reads 1.18x and 1.00x. The weak class is
+flattest because its noise floor -- 0.020 at low 2theta against the strong
+class's 0.0114 -- swamps the real variation, which is the same noise effect
+§8.5b found, acting here to *hide* a ramp rather than manufacture one.
+
+**So §8.2 was right about `eps1`/`eps2` and §8.4 item 3 stands**, on stronger
+evidence than it had: the in-plane widths are genuinely not
+reflection-invariant on this detector, and **Stage D (retiring
+`PROFILE WIDTHNORM`) is not available.** The radial transform is doing work
+that `eps`-space does not subsume.
+
+**The contrast is worth more than either result alone.** Same estimator, same
+population, same classes, same run: it dissolves one ramp and sharpens two
+others. That is evidence the probe discriminates rather than imposing
+flatness or imposing slope -- which neither §8.5b nor §8.2 could establish on
+its own.
+
+One asymmetry worth recording for whoever builds Stage C: in the strong class
+`eps1` (tangential) ramps 2.10x against `eps2` (radial) at 1.77x, and `eps1`
+overtakes `eps2` beyond 16-20 degrees having started below it. A single
+isotropic in-plane width will not fit both.
 
 #### A limit the data imposes, not the diagnostic
 
@@ -596,7 +651,8 @@ and a rotation-direction prediction offset that is **flat at 0.0248 degrees
 (0.18 frames)**, not ramping.
 **Withdrawn (§8.5b):** the 60/40 partition, the ~0.8-frame offset, and §8.3's
 geometry hypothesis -- the pooled ramps were population mix, not physics.
-**Now in doubt:** §8.2's `eps1`/`eps2` ramps and the §8.4 item 3 conclusion
-that rests on them, since they are pooled numbers from the same population.
+**Confirmed (§8.5c):** §8.2's `eps1`/`eps2` ramps and the §8.4 item 3
+conclusion that rests on them -- stratified, they sharpen to 2.10x and 1.77x
+in the strong class, so Stage D stays unavailable.
 **Unreachable on this data:** any statement about 2theta beyond ~36 degrees at
 fixed I/sigma, because no strong reflections exist there to hold fixed.

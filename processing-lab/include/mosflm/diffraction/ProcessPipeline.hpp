@@ -155,6 +155,16 @@ struct EpsLog {
         /// stratifying by this is the test for how much of the outer-shell
         /// ramp is centroid noise rather than physics or geometry.
         double sig2{0.0};
+        /// eps1 / eps2 moments for this reflection, so they can be classified
+        /// by the *same* ``w / sqrt(sig2)`` as eps3 at write time rather than
+        /// by a slice-level proxy. ``w`` above is their weight sum too: the
+        /// voxel weights that build these are the same ones it accumulates.
+        double e1s{0.0};
+        double e1ss{0.0};
+        double e1q{0.0};
+        double e2s{0.0};
+        double e2ss{0.0};
+        double e2q{0.0};
         double zeta{0.0};
         double phi_calc{0.0};
         double osc{0.0};
