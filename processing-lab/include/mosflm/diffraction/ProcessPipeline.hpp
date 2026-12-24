@@ -149,6 +149,12 @@ struct EpsLog {
         double w{0.0};        ///< sum of slice weights
         double wphi{0.0};     ///< sum w*phi
         double wphi2{0.0};    ///< sum w*phi^2
+        /// Sum of per-slice summation variances, so the reflection's own
+        /// I/sigma is ``w / sqrt(sig2)``. Noise inflates a second moment
+        /// (``sigma^2_measured = sigma^2_true + sigma^2_noise``), so
+        /// stratifying by this is the test for how much of the outer-shell
+        /// ramp is centroid noise rather than physics or geometry.
+        double sig2{0.0};
         double zeta{0.0};
         double phi_calc{0.0};
         double osc{0.0};

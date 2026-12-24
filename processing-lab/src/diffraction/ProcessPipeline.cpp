@@ -227,6 +227,7 @@ void accumulate_eps(
     double xdet,
     double ydet,
     int half,
+    double slice_sigma,
     const MeasObservation& m
 ) {
     if (half < 1) {
@@ -377,6 +378,7 @@ void accumulate_eps(
         rk.w += w_slice;
         rk.wphi += w_slice * phi_mid_deg;
         rk.wphi2 += w_slice * phi_mid_deg * phi_mid_deg;
+        rk.sig2 += slice_sigma * slice_sigma;
         rk.zeta = f.zeta;
         rk.phi_calc = phi_calc_deg;
         rk.osc = osc_deg;
@@ -417,6 +419,7 @@ void EpsLog::add(const EpsLog& other) {
         dst.w += src.w;
         dst.wphi += src.wphi;
         dst.wphi2 += src.wphi2;
+        dst.sig2 += src.sig2;
         dst.n += src.n;
         dst.zeta = src.zeta;
         dst.phi_calc = src.phi_calc;
@@ -604,6 +607,96 @@ void write_eps_log(std::ostream& os, const EpsLog& log) {
                 os << std::setw(10) << "-";
             }
             os << std::setw(11) << a.nref << std::setw(11) << a.n1 << '\n';
+        }
+    }
+
+    // Stage B.2b: the same split stratified by the reflection's own I/sigma.
+    // Noise inflates a second moment, so if centroid noise drives the
+    // outer-shell ramp the strong class ramps less than the weak one. If all
+    // three classes ramp alike, the ramp is not noise.
+    if (!log.rock.empty()) {
+        constexpr int kCls = 3;
+        struct Agg {
+            double w{0.0};
+            double w_var{0.0};
+            double w_off2{0.0};
+            long long nref{0};
+        };
+        std::vector<Agg> agg(
+            static_cast<std::size_t>(EpsLog::kTth) * kCls
+        );
+        for (const auto& [key, rk] : log.rock) {
+            (void)key;
+            if (rk.w <= 0.0 || rk.n < 2 || rk.sig2 <= 0.0) {
+                continue;
+            }
+            const double isig = rk.w / std::sqrt(rk.sig2);
+            const int cls = isig < 8.0 ? 0 : (isig < 25.0 ? 1 : 2);
+            const auto us =
+                static_cast<std::size_t>(
+                    std::clamp(rk.tslot, 0, EpsLog::kTth - 1)
+                ) * kCls + static_cast<std::size_t>(cls);
+            const double mean = rk.wphi / rk.w;
+            double var =
+                rk.wphi2 / rk.w - mean * mean - rk.osc * rk.osc / 12.0;
+            if (var < 0.0) {
+                var = 0.0;
+            }
+            const double off = mean - rk.phi_calc;
+            const double z2 = rk.zeta * rk.zeta;
+            agg[us].w += rk.w;
+            agg[us].w_var += rk.w * z2 * var;
+            agg[us].w_off2 += rk.w * z2 * off * off;
+            ++agg[us].nref;
+        }
+        os << "  --\n";
+        os << "  eps3 split by the reflection's own I/sigma "
+              "(lo < 8, mid 8-25, hi >= 25).\n";
+        os << "  Centroid noise inflates a second moment, so noise shows as "
+              "the hi class\n";
+        os << "  ramping less than the lo class; equal ramps mean the ramp "
+              "is not noise.\n";
+        os << "  " << std::left << std::setw(10) << "bin" << std::right
+           << std::setw(9) << "obs lo" << std::setw(9) << "obs mid"
+           << std::setw(9) << "obs hi" << std::setw(9) << "off lo"
+           << std::setw(9) << "off mid" << std::setw(9) << "off hi"
+           << std::setw(10) << "n lo" << std::setw(10) << "n mid"
+           << std::setw(10) << "n hi" << '\n';
+        for (int t = 0; t < EpsLog::kTth; ++t) {
+            long long total = 0;
+            for (int c = 0; c < kCls; ++c) {
+                total += agg[static_cast<std::size_t>(t) * kCls +
+                             static_cast<std::size_t>(c)]
+                             .nref;
+            }
+            if (total == 0) {
+                continue;
+            }
+            std::ostringstream lab;
+            lab << std::fixed << std::setprecision(0)
+                << static_cast<double>(t) * EpsLog::kTthStep << "-"
+                << static_cast<double>(t + 1) * EpsLog::kTthStep;
+            os << "  " << std::left << std::setw(10) << lab.str()
+               << std::right << std::fixed << std::setprecision(4);
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int c = 0; c < kCls; ++c) {
+                    const Agg& a = agg[static_cast<std::size_t>(t) * kCls +
+                                       static_cast<std::size_t>(c)];
+                    if (a.nref == 0 || a.w <= 0.0) {
+                        os << std::setw(9) << "-";
+                        continue;
+                    }
+                    const double num = pass == 0 ? a.w_var : a.w_off2;
+                    os << std::setw(9) << std::sqrt(std::max(0.0, num / a.w));
+                }
+            }
+            for (int c = 0; c < kCls; ++c) {
+                os << std::setw(10)
+                   << agg[static_cast<std::size_t>(t) * kCls +
+                          static_cast<std::size_t>(c)]
+                          .nref;
+            }
+            os << '\n';
         }
     }
     os << "EPS_PROBE_END\n";
@@ -1341,7 +1434,8 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
                     pm.x_mm, pm.y_mm, pm.phi_calc,
                     0.5 * (request.scan.phi_start_deg +
                            request.scan.phi_end_deg),
-                    osc, xdet, ydet, po->box_half_px, *po
+                    osc, xdet, ydet, po->box_half_px,
+                    po->summation_sigma, *po
                 );
             }
         }
