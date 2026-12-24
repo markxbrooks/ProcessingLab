@@ -16,6 +16,28 @@
 #include <vector>
 
 namespace mosflm::diffraction {
+
+namespace {
+
+/// d-spacing from a precomputed reciprocal orthogonalization matrix.
+/// Arithmetically identical to ReciprocalLattice::d_spacing, which rebuilds
+/// that matrix -- four trig calls plus volume() -- on every call. The
+/// prediction loops below run (2*max_h+1)(2*max_k+1)(2*max_l+1) iterations
+/// per frame, about 2.0 M for thaumatin at 1.30 A, so rebuilding it per
+/// candidate made it one of the hottest paths in a profile of PROCESS.
+[[nodiscard]] inline double d_from_matrix(
+    const Eigen::Matrix3d& a_recip, int h, int k, int l
+) {
+    const Eigen::Vector3d r =
+        a_recip * Eigen::Vector3d(h, k, l);
+    const double len = r.norm();
+    if (len <= 0.0) {
+        return 0.0;
+    }
+    return 1.0 / len;
+}
+
+}  // namespace
 namespace {
 
 bool on_detector(
@@ -138,17 +160,27 @@ PredictionResult predict_rocking(
     const int max_k = static_cast<int>(std::ceil(cell.b / st.dmin_A)) + 1;
     const int max_l = static_cast<int>(std::ceil(cell.c / st.dmin_A)) + 1;
 
+    const Eigen::Matrix3d a_recip = recip.cell.orthogonalization_matrix();
+
     std::vector<PredictedReflection> spots;
     for (int h = -max_h; h <= max_h; ++h) {
         for (int k = -max_k; k <= max_k; ++k) {
             for (int l = -max_l; l <= max_l; ++l) {
-                if ((h == 0 && k == 0 && l == 0) ||
-                    (filter_abs && gops.is_systematically_absent({h, k, l}))) {
+                if (h == 0 && k == 0 && l == 0) {
                     continue;
                 }
-                const double d_A = recip.d_spacing(h, k, l);
+                // Resolution first: it rejects the corners of the h/k/l box,
+                // the large majority of candidates, for one 3x3 matvec. The
+                // systematic-absence test walks the group operations, so
+                // running it on survivors only is much cheaper. Both are pure
+                // predicates that skip the candidate, so the accepted set is
+                // unchanged.
+                const double d_A = d_from_matrix(a_recip, h, k, l);
                 if (d_A < st.dmin_A || d_A > st.dmax_A ||
                     (st.exclude_ice_rings && in_ice_ring_shell(d_A))) {
+                    continue;
+                }
+                if (filter_abs && gops.is_systematically_absent({h, k, l})) {
                     continue;
                 }
                 const Eigen::Vector3d q0 = UB * Eigen::Vector3d(h, k, l);
@@ -350,6 +382,8 @@ PredictionResult ReflectionPredictor::predict(
         }
     }
 
+    const Eigen::Matrix3d a_recip = recip.cell.orthogonalization_matrix();
+
     std::vector<PredictedReflection> spots;
     for (int h = -max_h; h <= max_h; ++h) {
         for (int k = -max_k; k <= max_k; ++k) {
@@ -357,15 +391,17 @@ PredictionResult ReflectionPredictor::predict(
                 if (h == 0 && k == 0 && l == 0) {
                     continue;
                 }
-                if (filter_abs &&
-                    gops.is_systematically_absent({h, k, l})) {
-                    continue;
-                }
-                const double d_A = recip.d_spacing(h, k, l);
+                // Resolution before absences: see the note at the rocking
+                // loop. The accepted set is unchanged.
+                const double d_A = d_from_matrix(a_recip, h, k, l);
                 if (d_A < request.settings.dmin_A) {
                     continue;
                 }
                 if (d_A > request.settings.dmax_A) {
+                    continue;
+                }
+                if (filter_abs &&
+                    gops.is_systematically_absent({h, k, l})) {
                     continue;
                 }
                 if (request.settings.exclude_ice_rings &&
