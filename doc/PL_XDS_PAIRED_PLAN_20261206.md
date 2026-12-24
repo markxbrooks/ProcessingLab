@@ -589,3 +589,101 @@ column is competitive, not absolute. Four levers aimed at a feature that is
 already contributing -0.006 to Rfree returned nothing above 1.6 sigma, which
 is the signature of a feature near its useful ceiling on this data rather
 than a broken one.
+
+## 12. PROCESS performance: two wins, one rejection
+
+Measured on this machine (Apple Silicon, 6 performance + 4 efficiency
+cores), NPROC 10, frames 1600-1699 unless stated.
+
+### 12.1 PROCESS was already parallel
+
+The "parallelise INTEGRATE" item assumed it was not. It is: the OpenMP
+region covers the whole per-frame pipeline including image read. Measured
+scaling, 100 frames, integration time only (100-frame wall minus 1-frame
+wall to subtract startup):
+
+```
+NPROC        1     2     4     6     8    10
+speedup   1.00  1.80  3.08  4.35  4.64  5.25
+efficiency   -   90%   77%   72%   58%   53%
+```
+
+Efficiency collapses at 6, the performance-core count: the four E-core
+threads contribute little and straggle at every chunk barrier. More threads
+is not available as a lever. chunk_size is pinned to the POSTREFINE period
+so AMAT/MOSAIC stay frozen inside the region, so 25 frames across 10
+threads is three waves for 2.5 waves of work, 96 times over.
+
+Also: the "2289 s integration against XDS's 223 s" figure in this plan does
+not hold up. The shipped sweep's own file timestamps put PROCESS at 1243 s
+and CORRECT at 36 s. Against XDS INTEGRATE's 223.4 s wall that is 5.6x, and
+since PL already gets 5.25x from threads, PL spends roughly 7x the CPU XDS
+does. The gap was always algorithmic, not a parallelism gap.
+
+### 12.2 Accepted: the trusted-region mask cache (eb38cce)
+
+A sampling profile put build_trusted_mask at the top of the compute path --
+hypot, atan2 and sin per pixel over 18.1 M pixels, once per frame, ~54 M
+transcendental calls a frame. The mask depends only on panel size, detector
+geometry, resolution limits and the DEFPIX mask, none of which vary within a
+PROCESS chunk. Cached on the exact bit patterns of every input.
+
+### 12.3 Accepted: hoisting the reciprocal matrix (2b6b926)
+
+A second profile put ReflectionPredictor::predict at ~43% inclusive.
+ReciprocalLattice::d_spacing rebuilt the orthogonalization matrix on every
+call -- four trig plus volume() -- and both prediction loops called it per
+candidate, 93 x 93 x 235 = 2.03 M candidates a frame. Hoisted; also moved
+the resolution test ahead of the systematic-absence test, since resolution
+rejects the corners of the h/k/l box for one matvec where
+is_systematically_absent walks the group operations.
+
+Cumulative, warm, back to back:
+
+```
+                     original   +mask   +predictor
+frames 1600-1699       27.1 s   19.9 s     17.0 s   (-37%)
+frames    1- 400       74.5 s   53.6 s     47.9 s   (-36%)
+```
+
+process.mtz byte-identical at every step; preds/integrated unchanged at
+391343/60497; ctest 91/91 after each.
+
+### 12.4 Rejected: caching the open HDF5 master handle
+
+The same profile put __psynch_mutexwait at 9% of samples, and the reader
+held a global mutex (Homebrew libhdf5 is not thread-safe) while doing work
+that cannot change within a sweep: H5Fopen, the NXdata and NXdetector group
+traversals, H5Gopen2, and open_data_layout's per-block H5Dopen2, which
+reaches into the external data_*.h5 files. Caching one open handle keyed on
+path plus mtime looked like a clear win.
+
+It is not. Interleaved A/B, six pairs, two prebuilt binaries so no rebuild
+sits between arms:
+
+```
+baseline  mean 18.25 s  sd 0.44   [17.7 17.9 18.1 18.5 18.9 18.4]
+handle    mean 17.55 s  sd 1.07   [17.1 18.5 18.0 18.9 16.4 16.4]
+paired delta +0.70 s (+3.8%), sd 1.28, t = 1.34, faster in 4/6 pairs
+```
+
+**Below the 2-sigma bar this project applies to every other decision**, so
+it is reverted. The reading is that the locked section is dominated by
+read_raw_frame -- the actual bitshuffle-compressed frame I/O, which no cache
+removes -- not by the open and traversal. read_metadata still ran per frame
+under the lock and was not addressed, but if the whole open plus layout plus
+traversal is worth under 4%, metadata will not be worth much more.
+
+**Do not redo this.** The patch is correct and produced byte-identical
+output throughout; it simply does not pay. If the remaining synchronisation
+cost is ever worth attacking, the target is the chunk barriers of 12.1, not
+the file open.
+
+### 12.5 A measurement hazard on this machine
+
+McAfee StatefulFirewall sits at ~200% CPU for long stretches, apparently
+scanning files as benchmarks write them, driving load average to 58. During
+one such burst the committed baseline measured 174.9 s where it had measured
+17.0 s, and an intermediate reading of 1878.9 s led to this change being
+reverted once on data that the control run then invalidated. Any timing here
+needs a control run from the same minutes, and a load check beside it.
