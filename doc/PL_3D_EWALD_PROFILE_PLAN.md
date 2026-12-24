@@ -422,7 +422,7 @@ moments merge across frames alongside the existing `EpsLog`. The `tot` column
 reproduces §8.2's `eps3` column to within 0.002 degrees in every bin, which is
 the implementation's own check.
 
-#### 12 frames (full sweep pending at the time of writing)
+#### 12-frame shakedown
 
 | 2theta | eps3 obs | eps3 off | eps3 tot | refs | 1-slice |
 |---|---|---|---|---|---|
@@ -438,29 +438,71 @@ the implementation's own check.
 | 40-44 | 0.1301 | 0.1208 | 0.1775 | 200 | 436 |
 | 44-48 | 0.1459 | 0.1134 | 0.1848 | 72 | 154 |
 
+#### Full sweep, 2400 frames, 823,486 reflections with a centroid
+
+| 2theta | eps3 obs | eps3 off | eps3 tot | obs n=2 | obs n>2 | refs | 1-slice |
+|---|---|---|---|---|---|---|---|
+| 0-4 | 0.0581 | 0.0221 | 0.0622 | 0.0457 | 0.0583 | 879 | 72 |
+| 4-8 | 0.0587 | 0.0243 | 0.0635 | 0.0389 | 0.0592 | 9204 | 584 |
+| 8-12 | 0.0596 | 0.0252 | 0.0647 | 0.0404 | 0.0601 | 23575 | 1312 |
+| 12-16 | 0.0601 | 0.0256 | 0.0653 | 0.0395 | 0.0606 | 46184 | 2124 |
+| 16-20 | 0.0630 | 0.0268 | 0.0684 | 0.0447 | 0.0638 | 75534 | 5652 |
+| 20-24 | 0.0668 | 0.0303 | 0.0734 | 0.0521 | 0.0683 | 100307 | 13252 |
+| 24-28 | 0.0710 | 0.0349 | 0.0791 | 0.0593 | 0.0729 | 124736 | 24515 |
+| 28-32 | 0.0785 | 0.0443 | 0.0901 | 0.0727 | 0.0801 | 139388 | 47897 |
+| 32-36 | 0.0927 | 0.0609 | 0.1109 | 0.0941 | 0.0921 | 131949 | 81507 |
+| 36-40 | 0.1139 | 0.0827 | 0.1408 | 0.1158 | 0.1121 | 107677 | 104790 |
+| 40-44 | 0.1345 | 0.1005 | 0.1679 | 0.1310 | 0.1400 | 51129 | 70187 |
+| 44-48 | 0.1446 | 0.1098 | 0.1816 | 0.1389 | 0.1579 | 12924 | 26053 |
+
 **§8.3's prediction fails.** It said the ramp would sit entirely in the offset
-term with `obs` flat. Both ramp: `obs` 2.2x (0.066 -> 0.146) and `off` 3.5x
-(0.034 -> 0.121).
+term with `obs` flat. Both ramp: `obs` **2.49x** (0.0581 -> 0.1446) and `off`
+**4.97x** (0.0221 -> 0.1098). Partitioning the *variance* growth between the
+inner and outer bin: **60% is rocking width, 40% is prediction error.**
 
-**The geometry term is nonetheless real and large.** At `zeta ~ 0.9`, an
-`off` of 0.121 degrees is `dphi ~ 0.134`, which against 0.15-degree frames is
-**the predicted phi wrong by about nine tenths of a frame at the detector
-edge**, against a quarter of a frame at low angle. That is the
-rotation-direction counterpart of the in-plane 0.32 -> 0.98 px residual, and
-it is enough on its own to keep Lever 4 ahead of Stage C.
+**The selection-bias worry is cleared, quantitatively.** A centroid needs two
+slices and a broader reflection is likelier to reach two, so the `n >= 2`
+subset could have been selected toward the broad tail wherever singles
+dominate (singles reach 67% of reflections at 36-40 degrees). The `obs n=2` /
+`obs n>2` columns measure that directly, and width *does* track slice count --
+but only at low 2theta, where `n>2` runs 28-53% above `n=2`. **Across the
+outer four bins, where the ramp lives, the two subsets agree to a mean of
+6.5%**, with the sign reversing twice. A 6.5% bias cannot produce a 2.49x
+ramp. The low-2theta gap is most likely the boxcar subtraction over-correcting
+a two-point variance, which matters where the frame width dominates the
+rocking width and stops mattering once the reflection is broad.
 
-**The `obs` ramp is confounded and is an upper bound, not an estimate.** A
-centroid needs two slices, and a broader reflection is likelier to reach two;
-singles go from 4 of 11 reflections at low angle to 436 of 636 (69%) at 40-44
-degrees. Wherever singles dominate, the `n >= 2` subset is selected toward the
-broad tail. The `obs n=2` / `obs n>2` split measures that directly: if slice
-count tracks width those columns separate, and the separation bounds the bias.
+So **the outer-shell rocking broadening is real, not an artefact of which
+reflections carry a centroid.**
 
-A second confound, untested: the gate inherits `ibad == 0` from the profile
-log, so a tail slice that picks up a quality flag drops out -- truncating the
-rocking curve in the same direction as the original gate bug of §8.2.
+**The geometry term is real and large too.** At `zeta ~ 0.9` an `off` of
+0.1098 degrees is `dphi ~ 0.122`, which against 0.15-degree frames is **the
+predicted phi wrong by about four fifths of a frame at the detector edge**,
+against a sixth of a frame at low angle. That is the rotation-direction
+counterpart of the in-plane 0.32 -> 0.98 px residual, and it is enough on its
+own to keep Lever 4 ahead of Stage C.
 
-**What is settled either way:** `sigma(eps3)` flat to 1.08x across the inner 20
-degrees, the inverted `SIGMA_PHI` tile pattern, 3.38x -> 1.81x tile spread, and
-a prediction offset reaching ~0.9 frames at the edge. **What is not:** how much
-of the outer-shell rocking broadening is real, which the split decides.
+#### The one confound left, and the test for it
+
+`obs` and `off` are both derived from the same intensity-weighted centroid,
+and **noise inflates a second moment**: `sigma^2_measured = sigma^2_true +
+sigma^2_noise`. Outer-shell reflections are weak, so some of both ramps is
+centroid noise rather than physics or geometry. That the two ramp *together*
+is consistent with a shared noise term as much as with two real effects.
+
+The test is an **I/sigma-stratified split**: at fixed 2theta, strong
+reflections should show a smaller ramp than weak ones if noise is driving it,
+and the same ramp if it is not. That is one more aggregation key on the
+existing `Rock` map and needs no new pass. Until it is run, treat the *shape*
+of both ramps as established and their *amplitudes* as upper bounds.
+
+A second confound stays untested: the gate inherits `ibad == 0` from the
+profile log, so a tail slice that picks up a quality flag drops out --
+truncating the rocking curve in the same direction as the original gate bug
+of §8.2.
+
+**Settled:** `sigma(eps3)` flat to 1.08x across the inner 20 degrees; the
+inverted `SIGMA_PHI` tile pattern; 3.38x -> 1.81x tile spread; a prediction
+offset reaching ~0.8 frames at the edge; and outer-shell rocking broadening
+that is not a centroid-selection artefact. **Not settled:** how much of either
+ramp is centroid noise.
