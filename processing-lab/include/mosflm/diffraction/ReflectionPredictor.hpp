@@ -107,7 +107,31 @@ struct PredictionSettings {
     /// beyond the ±3σ core carry ``fraction`` < 0.001. The mosaicity sample
     /// uses only |ζ Δφ| ≤ 1°, so that reach does not set the next σ_M.
     bool rocking_model{false};
+    /// Reuse one frame-invariant table of Ewald roots across the frames of a
+    /// refinement chunk instead of re-enumerating h/k/l per frame. Within a
+    /// chunk the orientation, cell, detector and mosaicity are frozen, so
+    /// every root is too -- only the frame's phi window moves. Off by
+    /// default; see PL_XDS_PAIRED_PLAN section 17.
+    bool use_prediction_table{false};
 };
+
+/// A conservative window, expressed in the solver's canonical (-180, 180]
+/// range, holding every phi whose 360-degree period lands in [lo, hi].
+///
+/// Deliberately a SUPERSET: callers apply the exact per-root test to what it
+/// returns, so a window that is slightly too wide costs a little time and
+/// cannot change the result. That is what makes the wrap arithmetic safe.
+struct PhiWindow {
+    double lo0{0.0};   ///< first range, inclusive
+    double hi0{0.0};
+    double lo1{0.0};   ///< second range, used only when `split`
+    double hi1{0.0};
+    bool split{false}; ///< the window straddles +/-180
+    bool all{false};   ///< [lo, hi] spans a whole turn: take everything
+};
+
+/// Build the window for a frame spanning [lo, hi] degrees.
+[[nodiscard]] PhiWindow phi_window_canonical(double lo, double hi);
 
 /// Cohesive inputs for stills or oscillation PREDICT.
 struct PredictionRequest {

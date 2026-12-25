@@ -168,6 +168,9 @@ struct ControlState {
     bool auto_sigma_msd{true};
     /// Rocking-curve prediction + partials summation in PROCESS (``ROCKING``).
     bool rocking_model{true};
+    /// CONTROL PREDTABLE: share one frame-invariant Ewald-root table across
+    /// a refinement chunk instead of re-enumerating h/k/l per frame.
+    bool prediction_table{false};
     /// True once CONTROL ``MOSAIC`` was given (AUTOSIGMA then keeps it).
     bool mosaic_from_user{false};
     /// Running EMA of :func:`fit_rocking_width` results (damp mid-sweep noise).

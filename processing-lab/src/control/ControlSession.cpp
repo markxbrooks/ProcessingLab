@@ -1234,6 +1234,31 @@ void ControlSession::apply_keyword(
         return;
     }
 
+    if (key == "PREDTABLE") {
+        // Reuse one frame-invariant table of Ewald roots across the frames
+        // of a refinement chunk instead of re-enumerating h/k/l per frame.
+        // Section 17 measured prediction at 46-53% of parallel CPU against
+        // integration's 17-19%, and found every quantity the loop computes
+        // except the reach window and the partiality to depend only on
+        // inputs that are frozen for the whole chunk.
+        //
+        // The table is cached on the bit patterns of those inputs, so a
+        // geometry change simply misses and rebuilds: correctness does not
+        // rest on the chunk claim, only speed does. OFF by default.
+        if (args.empty()) {
+            throw std::invalid_argument("CONTROL PREDTABLE needs ON or OFF");
+        }
+        const std::string u = upper(args[0]);
+        if (u == "OFF" || u == "NO" || u == "FALSE" || u == "0") {
+            state_.prediction_table = false;
+            return;
+        }
+        if (u == "ON" || u == "YES" || u == "TRUE" || u == "1") {
+            state_.prediction_table = true;
+            return;
+        }
+        throw std::invalid_argument("CONTROL PREDTABLE needs ON or OFF");
+    }
     if (key == "STAGETIME") {
         // Per-stage wall accounting for PROCESS, summed over threads, and
         // reported once the run ends. Measures where the time goes --
@@ -3097,6 +3122,7 @@ diffraction::ProcessRequest ControlSession::make_process_request(
     }
     prediction.widen_ewald_with_mosaic = state_.widen_ewald_with_mosaic;
     prediction.rocking_model = state_.rocking_model;
+    prediction.use_prediction_table = state_.prediction_table;
     prediction.spindle_ay = state_.spindle_ay;
     prediction.spindle_az = state_.spindle_az;
     prediction.mosaic_ewald_scale = state_.mosaic_ewald_scale;

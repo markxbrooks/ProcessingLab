@@ -566,6 +566,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_absence_hoist PRIVATE processinglab_geometry)
     add_test(NAME absence_hoist COMMAND test_absence_hoist)
 
+    add_executable(test_phi_window
+        tests/unit/test_phi_window.cpp
+    )
+    target_link_libraries(test_phi_window PRIVATE processinglab_geometry)
+    add_test(NAME phi_window COMMAND test_phi_window)
+
     add_executable(test_positional_refinement
         tests/unit/test_positional_refinement.cpp
     )

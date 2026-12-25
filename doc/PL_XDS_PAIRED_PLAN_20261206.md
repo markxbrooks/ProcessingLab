@@ -1297,7 +1297,11 @@ The honest summary is that this is a 1-2% change recorded with its true
 size rather than a measured win. It was worth doing because it is provable
 and free; it is not worth repeating the measurement on this hardware.
 
-### 17.8 What this changes about the earlier conclusions
+### 17.8 Built in section 18
+
+Section 18 builds the table.
+
+### 17.9 What this changes about the earlier conclusions
 
 Section 15 read the HDF5 mutex at 2% and concluded the limit was not I/O.
 That stands. Section 16 found `request` to be mostly lock blocking. That
@@ -1308,3 +1312,135 @@ integration.
 Section 12.3 hoisted the reciprocal matrix out of the prediction loops for
 a measured 11% -- the right region, reached by reading the code rather than
 the profile. Section 17 says that region holds roughly another 2x.
+
+## 18. The frame-invariant prediction table (PREDTABLE)
+
+Section 17.4 found that within a refinement chunk every quantity the
+prediction loop computes, except the reach window and the partiality,
+depends only on frozen inputs. This builds the table that follows from
+that, behind `CONTROL PREDTABLE ON` (default OFF).
+
+### 18.1 Result
+
+300 frames, shipped config, 10 threads, one binary, only the PREDTABLE line
+differing:
+
+| | off | on | |
+| --- | ---: | ---: | --- |
+| user CPU | 165.36 s | **69.77 s** | **-58%** |
+| wall (`time -l` real) | 39.36 s | 29.60 s | -25% |
+| predict, thread-summed | 127.22 s (53.2%) | 42.51 s (27.2%) | -67% |
+| Ewald roots evaluated | 955,665,950 | 14,422,316 | **66x fewer** |
+| peak RSS | 1945 MiB | 2087 MiB | +142 MiB |
+| `process.mtz` | a04cd3d9... | a04cd3d9... | identical |
+| preds / integrated | 1119615 / 181629 | identical | |
+
+Byte-identical on 12 frames (98c7ffda...), on 300 frames (a04cd3d9...) and
+across the +/-180 degree wrap at frames 1195-1210 (4b4c2566...).
+
+Replicated, three further interleaved pairs on the same binary. These ran
+under heavy load -- the off arm's wall time reached 247 s against 39 s in
+the clean pair, and its user CPU inflated with it, the contention effect
+section 17.7 found -- so read the ratios, not the absolutes:
+
+```
+         off user    on user    ratio
+clean      165.36      69.77     0.422
+pair 1     161.94      72.87     0.450
+pair 2     240.61     110.39     0.459
+pair 3     249.44      74.38     0.298
+```
+
+**On wins every pair, on both wall and user CPU, and every single on-run
+beats every single off-run outright.** Mean ratio 0.407. `process.mtz` was
+a04cd3d9... in all eight runs of both arms. Unlike the absence hoist in
+17.7, this effect is far outside the +/-9% noise this machine imposes and
+needed no computed estimate to see.
+
+The window arithmetic checks out against the measurement. `reach_max` is
+`2 * hypot(sigma_M/min_zeta, sigma_D)` = 2.56 degrees at the applied
+mosaicity, so the padded window is `0.15 + 2 * (2.56 + 0.15)` = 5.57 degrees
+of 360, or 1.55%. The probe reports 38,459 roots scanned per call out of a
+2,548,442-entry table: **1.51%**.
+
+### 18.2 Why byte-identity is structural rather than hoped for
+
+Three decisions carry it, and the second two were not in the original plan.
+
+**One inner body.** The per-root work was first extracted into `emit_root`
+as a pure refactor, and that refactor alone was verified to reproduce
+98c7ffda... before any table existed. Both the enumeration path and the
+table path now call that one function, so they cannot drift. Byte-identity
+between them is a property of the structure, not something to re-verify
+after every edit.
+
+**The table stores the solver's RAW phi, unmodified.** Everything
+downstream of the period unwrap -- `s1`, `zeta`, `sigma`, the detector
+position -- is recomputed per frame rather than cached. That looks wasteful
+until one reads the unwrap:
+
+```cpp
+const double phic = phic_raw + 360.0 * std::round((fmid - phic_raw) / 360.0);
+```
+
+`s1` is built from `sin`/`cos` of an angle that **depends on the frame**. A
+root near the sweep wrap is handed 359.99 on one frame and -0.01 on
+another: mathematically the same rotation, different in the last ulp.
+Caching `x_mm` would have been a 1-ulp discrepancy waiting for a
+detector-edge boundary to flip.
+
+**Only frame-independent filters run at build time.** Resolution,
+systematic absences and the cusp test depend solely on (h, k, l) and frozen
+geometry. The zeta cut and the on-detector test would have shrunk the table
+considerably, but both read `s1`, so hoisting them carries the same ulp
+hazard. They stay in the per-frame path.
+
+### 18.3 Correctness does not rest on the chunk claim
+
+The table is cached on the bit patterns of everything it depends on: the
+nine UB elements, the cell, wavelength, spindle, dmin/dmax, mosaicity,
+divergence, min_zeta, the cusp and ice settings and the space-group
+pointer. A geometry change simply misses and rebuilds.
+
+That matters more than it sounds. "Geometry is frozen per chunk" is a claim
+about ControlSession's refinement schedule, and if it were ever false -- a
+new keyword, a reordered refinement, a per-frame correction -- a design
+that assumed it would silently emit wrong reflections. Here it would only
+run slowly. Only speed depends on the claim.
+
+### 18.4 What is still on the table: the build is under a lock
+
+`predict` is 42.51 s, not the ~6 s the remaining arithmetic implies, and
+parallel speedup fell from 6.42x to 5.35x. The table is built inside the
+mutex, so nine threads block while one builds it, twelve times over 300
+frames.
+
+This is exactly the pattern section 16.5 measured on the trusted mask, and
+16.6's fix applies verbatim: build it in the serial section before the
+parallel region opens, which is sound precisely because geometry is frozen
+for the chunk. Another ~2x in `predict` is sitting there, and it would take
+the two remaining serial-section rebuilds (mask and table) in one change.
+
+The +142 MiB is after a reserve hint taken from the previous build's size,
+which removed 122 MiB of growth-doubling transient. The remainder is the
+table itself (2.55M roots) plus the old table staying alive until the new
+one is published.
+
+### 18.5 Kept behind a keyword
+
+Default OFF, like GAPFIT, DIVBOX and PROFILE EPS3. Byte-identity is proven
+on one dataset in one space group, not in general, and the hazards in 18.2
+are the kind that show up on a different geometry rather than a different
+frame. `PREDTABLE ON` is the switch; `tests/unit/test_phi_window.cpp`
+pins the wrap arithmetic, checking completeness exhaustively over 20,000
+randomised windows because a window that is too wide costs time while one
+that is too narrow drops reflections.
+
+### 18.6 An environment note
+
+Mid-session `ctest` aborted `ipmosflm_perf`, `spot_list` and `spot_finder`.
+Not a code failure: the volume had reached 100% with 136 MiB free. The
+cause was this project's own diagnostics -- 119 `profile_fit.csv` dumps at
+about 1 GiB each, 17 GiB in total, from completed and documented runs.
+Clearing them returned the disk to 97% and the suite passed 94/94 three
+times running. Anyone doing sweep work here should expect to clear those.
