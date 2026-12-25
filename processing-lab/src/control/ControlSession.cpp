@@ -2850,6 +2850,7 @@ std::optional<DefpixSummary> ControlSession::run_defpix_stage(
 ) {
     defpix_mask_.reset();
     defpix_width_ = 0;
+    ++defpix_generation_;
     halo_dmax_A_ = 0.0;
     if (!state_.defpix.enabled) {
         return std::nullopt;
@@ -2895,6 +2896,7 @@ std::optional<DefpixSummary> ControlSession::run_defpix_stage(
     if (res.n_rejected() > 0) {
         defpix_mask_ = std::make_shared<const std::vector<std::uint8_t>>(res.trusted_mask());
         defpix_width_ = res.width;
+        ++defpix_generation_;
     }
 
     // Numbers as given (2400, 3.93), whatever the log stream's format.
@@ -3278,29 +3280,13 @@ diffraction::ProcessRequest ControlSession::make_process_request(
         // across the frames of a PROCESS chunk. Key on the exact bit
         // patterns so a changed input always rebuilds, never on a rounded
         // value. See trusted_cache_ in the header for why this is cached.
-        const auto bits = [](double v) {
-            std::uint64_t u = 0;
-            static_assert(sizeof(u) == sizeof(v));
-            std::memcpy(&u, &v, sizeof(u));
-            return u;
-        };
         const util::ScopedStage block_probe(util::Stage::MaskBlock);
         std::string key;
-        key.reserve(256);
         {
             const util::ScopedStage key_probe(util::Stage::MaskKey);
-            std::ostringstream ks;
-            ks << image.metadata.width << ':' << image.metadata.height << ':'
-               << bits(det.pixel_size_x_mm) << ':' << bits(det.pixel_size_y_mm)
-               << ':' << bits(det.distance_mm) << ':' << bits(det.wavelength_A)
-               << ':' << bits(det.beam_x_mm) << ':' << bits(det.beam_y_mm)
-               << ':' << bits(tr.trusted_radius_frac) << ':'
-               << (tr.cover_panel ? 1 : 0) << ':' << bits(tr.dmin_A) << ':'
-               << bits(tr.dmax_A) << ':' << bits(tr.beam_x_mm) << ':'
-               << bits(tr.beam_y_mm) << ':'
-               << static_cast<const void*>(defpix_mask_.get()) << ':'
-               << defpix_width_;
-            key = ks.str();
+            key = diffraction::trusted_mask_cache_key(
+                image.metadata.width, image.metadata.height, det, tr,
+                defpix_generation_, defpix_width_);
         }
         std::shared_ptr<const std::vector<std::uint8_t>> trusted;
         bool defpix_applied = false;

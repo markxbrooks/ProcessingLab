@@ -611,6 +611,14 @@ private:
     /// DEFPIX trusted mask of the running PROCESS (row-major, 1 = use).
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask_;
     int defpix_width_{0};
+    /// Bumped on every reset and every assignment of ``defpix_mask_``, and
+    /// folded into the trusted-mask cache key. The mask's address cannot
+    /// identify it: ``run_defpix`` resets the pointer before building the
+    /// next mask and nothing else holds a reference, so the allocator may
+    /// return the freed address for a different DEFPIX result and the cache
+    /// would serve the mask merged from the previous one. See
+    /// ``diffraction::trusted_mask_cache_key``.
+    std::uint64_t defpix_generation_{0};
 
     /// Trusted-region mask cache. build_trusted_mask() evaluates hypot,
     /// atan2 and sin per pixel -- 18.1 M pixels on an Eiger 16M -- and its

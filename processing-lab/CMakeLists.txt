@@ -566,6 +566,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_absence_hoist PRIVATE processinglab_geometry)
     add_test(NAME absence_hoist COMMAND test_absence_hoist)
 
+    add_executable(test_trusted_cache_key
+        tests/unit/test_trusted_cache_key.cpp
+    )
+    target_link_libraries(test_trusted_cache_key PRIVATE processinglab_geometry)
+    add_test(NAME trusted_cache_key COMMAND test_trusted_cache_key)
+
     add_executable(test_phi_window
         tests/unit/test_phi_window.cpp
     )
