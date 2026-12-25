@@ -1590,7 +1590,54 @@ premise that failed. It would only be worth revisiting on a genuinely dense
 pattern, and only together with a background model that tolerates
 asymmetric rim loss.
 
-### 19.4 The pre-pass hoist: -0.2442 Rfree, PROFILE 3D is no longer broken
+### 19.4 CORRECTION: the win is geometry refinement, not box sizing
+
+Commit ec6e6f5 is titled "size the box from the spots" and 19.4 below
+attributed -0.2442 Rfree to box sizing. **The number and the code change are
+right; the mechanism is wrong.** Attribution series, all at forced P41212,
+100 frames, 1.50 A, four shared free sets:
+
+    arm                      postref  box    Rfree    Rmeas all/in/out
+    PL 2D                      --     map    0.2093   0.138/0.066/0.866
+    3D baseline                off     3     0.4930   0.339/0.057/-28.329
+    3D + postref                on     3     0.2483   0.214/0.120/1.536
+    3D + postref + map          on    2-4    0.2488   0.215/0.120/1.509
+    3D + postref + PEAKHALF 9   on     9     0.2567   0.308/0.129/1.412
+
+Pinning the box to 3 -- the BROKEN BASELINE'S OWN VALUE -- recovers 0.2483.
+The regional map contributes -0.0005, i.e. nothing. The entire improvement
+is the IDXREF-style geometry pre-refinement that moving the dispatch below
+the pre-pass incidentally enabled -- the very thing an earlier guard
+excluded on purpose to keep box sizing attributable.
+
+Two corrections follow from this.
+
+**The map's range was misread.** "REGIONAL BOX: 5x5 half-box map [5..9 px]"
+prints 2h+1, not h. The map's actual contents here are
+
+    3 3 3 3 3 3 3 3 3 3 3 3 2 3 3 3 3 3 3 4 3 3 3 3 4   (fallback 3, scalar 4)
+
+so halves of 2..4, overwhelmingly 3 -- no larger than the old fallback, and
+SMALLER than the measured scalar of 4 for most reflections. 19.2's header
+("PROFILE 3D never measures the spot, so its box is 3 px") describes a real
+gap that turns out not to matter: 3 px is the right box here.
+
+**PEAKHALF 9 is retired as a fix.** Its earlier -0.0981 (0.4930 -> 0.3950)
+was measured WITHOUT geometry refinement and was a workaround for misplaced
+predictions, not a box fix: a 19x19 box catches the spot even when the
+prediction is several pixels off. With geometry refined the small box is
+correctly centred and the large one only adds background -- 0.2567 against
+0.2483, Rmeas 0.214 -> 0.308, I/sigma 4.9 -> 4.2. The two effects do not
+add; the box substitutes for geometry, and worse.
+
+Also worth recording as a reading error rather than a measurement error: the
+guarded hoist produced bit-identical output, which was reported as evidence
+that the guard had starved the pre-pass (296 strong spots against 1796). It
+was that -- and simultaneously evidence that box sizing changes nothing,
+which went unconsidered. Both readings fit the same observation; only the
+expected one was reported.
+
+### 19.4a The pre-pass hoist, as originally written
 
 Done. The dispatch moved below the measurement pre-pass, and the regional
 half-box map is now looked up per seed in run_process_profile_3d (the 3D
@@ -1643,6 +1690,38 @@ summation only. The map holds ~5 distinct values here, so learning one
 profile per distinct peak_half is a bounded change and is the obvious next
 step.
 
+### 19.4b Per-peak_half profile grouping: correct, and a no-op here
+
+Profile3dFitter took peak_half from whichever box came last in pass 1 and
+then discarded every box of a different size at :429 and :504, so with a
+varying map most reflections silently fell back to summation for their IPR
+column. The learn-and-fit block is now a loop over the distinct peak_half
+values present, so those guards select a group instead of dropping it. The
+groups partition the boxes, so each is visited exactly once.
+
+    PROFILE 3D: peak_half 2:1217 3:61301 4:4772;
+                profile fitted 65456 / 67290 (min_learners 1000)
+
+min_learners = 1000 does not starve the split, as feared.
+
+Measured against the identical run without grouping (the only clean pair:
+both use the varying map, and the uniform-box arms make grouping a no-op):
+
+    ungrouped   0.2393 0.2475 0.2551 0.2532   Rfree 0.2488
+    grouped     0.2393 0.2475 0.2551 0.2532   Rfree 0.2488
+
+Identical to four decimals in every free set, Rmeas within 0.001, while the
+MTZs themselves differ (12a59d54 vs 2e3e86af). So the grouping does change
+~9% of reflections' profile intensities and the downstream refinement is
+insensitive to it -- because the map is 91% one value here.
+
+KEPT, unlike the overlap masking in 19.3, on a different basis: that one was
+2.0 sigma HARMFUL at the shipped configuration with a dead premise, whereas
+this is exactly neutral, costs nothing, and removes a latent defect -- on a
+dataset whose box map genuinely varies, the ungrouped code drops most
+reflections from profile fitting without saying so. It buys nothing on this
+crystal and should not be cited as an improvement.
+
 ### 19.5 Review points checked against the code
 
 A review of the 3D path proposed five changes. Two were checkable and are
@@ -1680,13 +1759,16 @@ recorded here; the rest are consistent with 19.2-19.4.
 
 In order of measured size:
 
-  1. DONE (19.4): the pre-pass hoist plus the regional map, -0.2442 Rfree.
-  2. One profile per distinct peak_half, lifting the Profile3d.cpp:429/:504
-     cap so the profile column is not mostly summation fallback.
-  3. The learner's zero-clip and peak normalisation (19.5 item 2).
-  4. Whatever then separates 0.2488 from the 2D path's 0.2093. Not box size
-     and not neighbour overlap; both are excluded by measurement.
-  5. A non-planar background near the beam centre (19.2, last paragraph).
+  1. DONE: geometry pre-refinement reaches the 3D path, -0.2447 Rfree
+     (19.4). Box sizing and the regional map contribute nothing.
+  2. DONE, neutral: per-peak_half profile grouping (19.4b).
+  3. Whatever still separates 0.2483 from the 2D path's 0.2093. Box size,
+     the regional map and neighbour overlap are all excluded by measurement;
+     19.5 item 2 (the learner's zero-clip and peak normalisation) is the
+     strongest remaining candidate and is unmeasured.
+  4. A non-planar background near the beam centre (19.2, last paragraph).
+  5. Geometry refinement for the 3D path is now inherited from the 2D
+     branch's postrefinement. It has never been tuned for 3D.
 
 PROFILE 3D is now usable. Any comparison of it with the 2D path must still
 force the space group (19.1).
