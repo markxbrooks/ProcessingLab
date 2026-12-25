@@ -1444,3 +1444,162 @@ cause was this project's own diagnostics -- 119 `profile_fit.csv` dumps at
 about 1 GiB each, 17 GiB in total, from completed and documented runs.
 Clearing them returned the disk to 97% and the suite passed 94/94 three
 times running. Anyone doing sweep work here should expect to clear those.
+
+## 19. PROFILE 3D: why it fails, and one fix that was built and reverted
+
+A head-to-head of PROFILE 3D against the 2D path (100 frames, 1.50 A, four
+shared free sets) put 3D at Rfree 0.4930 against 2D's 0.2093. This section
+records where that comes from. Two findings stand; one attempted fix does
+not.
+
+### 19.1 The reported 3D-vs-2D gap was measured across three space groups
+
+pointless chose a different symmetry for each arm:
+
+    PL 2D                 P 41 21 2  (correct)   21904 uniq   53.7% compl
+    3D default box        P 4 2 2                21685 uniq   53.0%
+    3D PEAKHALF 9         C 2 2 2                30264 uniq   37.8%
+
+So the first 3D-vs-2D Rfree numbers were refinements against differently
+indexed data and are not comparable. Note the P422/P41212 difference does
+NOT change the merge: they share point group 422, and merging depends on
+the point group, so the merge statistics for the default arm are identical
+either way. What it changes is the space group written into the MTZ, which
+dimple refines the P41212 reference model against. C222 is point group 222
+and is a genuine symmetry difference -- hence ~30k uniques instead of ~22k.
+
+Every comparison below therefore forces CHOOSE SPACEGROUP P 41 21 2 in
+pointless. Anyone comparing PROFILE 3D arms must do the same; without it a
+change that only moves sigma can flip the symmetry assignment and the
+Rfree difference is then symmetry, not data.
+
+That sensitivity is itself a result: pointless weights its symmetry-element
+correlations by sigma, and a change leaving <I> identical to 0.1 while
+lowering sigma ~37% moved the default arm from P422 to C222.
+
+### 19.2 PROFILE 3D never measures the spot, so its box is 3 px
+
+run_process_profile_3d is dispatched at ControlSession.cpp:4097, BEFORE the
+measurement pre-pass, which lives inside the else branch at :4436. The 3D
+path structurally never reaches it, so spot_peak_half_px and half_box_map
+both stay unset and :3192 falls through to
+
+    measurement.peak_half_px = std::min(5, max_half);
+
+with max_half = 0.5 * min(SEPARATION) / pixel = 0.5 * 0.57 / 0.075 = 3.8
+-> 3. The 2D arm logs "REGIONAL BOX: 5x5 half-box map [5..9 px]"; the 3D
+arm logs no such line at all. Neither Shoebox.cpp nor Profile3d.cpp ever
+consults half_box_map.
+
+The comment at :3183 already warns about this cap: "on CCP4 insulin it
+kept 7x7 boxes round ~11 px spots (38% of the flux)."
+
+Measured, 100 frames, <I> summation by shell:
+
+    d (A)     2D   3D def   PEAKHALF 5   PEAKHALF 7   PEAKHALF 9
+     5.14   45.3     29.4         31.0         31.3         31.6
+     3.04   33.0     17.0         21.2         22.8         23.6
+     2.37   12.8      4.4          7.2          9.6         11.2
+     2.03    7.7      2.0          4.0          6.4          8.4
+     1.79    3.3      0.7          1.6          2.7          3.8
+     1.62    1.7      0.3          0.7          1.2          1.8
+     1.48    1.0      0.2          0.5          0.7          1.0
+
+Negative-intensity fraction at 2.03 A falls 0.371 -> 0.261 -> 0.179 ->
+0.145 (2D: 0.066). Monotone in box size, as truncation predicts.
+
+Paired Rfree at forced P41212 confirms it is the dominant effect:
+
+    3D default box   0.4930
+    3D PEAKHALF 9    0.3950     -0.0981
+
+PEAKHALF 9 is NOT a usable workaround on its own -- Rfree is still 0.395
+against 2D's 0.209 -- but it is by far the largest single move any 3D
+change has produced, and it localises the primary defect.
+
+A separate, smaller effect remains at low resolution: at PEAKHALF 9 the two
+inner shells stay ~30% low in summation (31.6 vs 45.3) while the profile
+column there recovers fully (<IPR> 30.5 -> 57.4, above 2D's 54.5).
+Summation is sensitive to a background pedestal and profile fitting is not,
+which points at the PLANAR background model failing over a wide box near
+the beam centre where the scatter halo is steep.
+
+### 19.3 Neighbour-overlap masking: implemented, measured, reverted
+
+Hypothesis: the 3D path has no equivalent of the 2D path's
+in_neighbour_peak (MeasurementBox.cpp:138), so with bg_rim forced to
+max(bg_rim_px, 8) the rim spans peak_half -> peak_half+8 and is partly made
+of neighbouring reflections; the plane rides up on their flux and
+sum(od - b) comes out low. At PEAKHALF 9 the box is 35 px, 4.6x the
+0.57 mm SEPARATION.
+
+Built: neigh_cols/neigh_rows/overlapped on ShoeboxRequest and Shoebox,
+in_neighbour_peak_3d applied in fit_background_3d's rim sampling, and
+neighbour lists built in run_process_profile_3d. Two departures from the
+2D design were necessary and are worth keeping in mind if this is ever
+revisited:
+
+  - O(n^2) is not viable. The 2D path compares ~1.4k predictions per frame;
+    the 3D seed map holds every unique HKL of the run (67316 here), i.e.
+    ~4.5e9 pairs. A spatial grid visiting the 3x3 cell block around each
+    seed is needed, with FLOOR division for the bucket index -- a predicted
+    centre just off the detector edge is negative, and truncation toward
+    zero puts -1 and +1 in the same cell.
+  - A purely spatial test is wrong in 3D. Over a long sweep it masks rim
+    voxels against reflections never simultaneously present. The test must
+    be gated on |peak_frame_i - peak_frame_j| < nphi.
+
+A unit test on a synthetic box with a broad neighbour pedestal (a spike is
+what the existing 3-sigma clip already removes; a pedestal is what it
+cannot) showed the mechanism works where neighbours exist:
+
+    truth=16227.3  unmasked=14215.7  masked=16223.7  bias=12.4%  recovered=99.8%
+
+**But the premise is false on this crystal.** The run reports
+
+    SEPARATION 7.60 x 7.60 px; 0 / 69036 reflections overlapped,
+    66654 neighbour footprints masked from backgrounds
+
+Zero overlaps, ~1 neighbour footprint per box. 0.57 mm is a PARAMETER
+DEFAULT, not this crystal's spot spacing: the real nearest-neighbour
+distance is ~36 px. <I> moved by <1% in every shell.
+
+Paired Rfree at forced P41212, 2x2 on box size and masking:
+
+                       unmasked   masked     delta
+    default box (3)      0.4930   0.5035    +0.0105  worse 4/4, ~2.0 sigma
+    PEAKHALF 9           0.3950   0.3949    -0.0001  nil
+
+And internal consistency at the default box degrades sharply:
+
+                       Rmeas all / inner
+    default, unmasked      0.339 / 0.057
+    default, masked        0.522 / 0.200     3.5x worse inner
+
+Mechanism for the harm: with peak_half = 3 the rim is only 3 -> 11 px, and
+excluding a neighbour's 7x7 footprint removes a large and ONE-SIDED chunk
+of it, so the TILTED plane's gradient is extrapolated across the gap. In
+the 2D path the rim is 4 px and neighbours are rare, so the same exclusion
+costs little. Here it costs more than the contamination it removes, because
+there is almost no contamination to remove.
+
+**Do not redo this.** Reverted: neutral at the box size that works, 2.0
+sigma worse at the shipped box, and the motivating hypothesis is dead at
+this spot density. The implementation was correct and tested; it is the
+premise that failed. It would only be worth revisiting on a genuinely dense
+pattern, and only together with a background model that tolerates
+asymmetric rim loss.
+
+### 19.4 What PROFILE 3D still needs
+
+In order of measured size:
+
+  1. The measurement pre-pass, hoisted out of the else branch at :4097, and
+     extract_shoebox consulting half_box_map. Worth -0.098 Rfree on the
+     PEAKHALF 9 evidence, and the only change with a demonstrated win.
+  2. Whatever still separates 0.395 from the 2D path's 0.209. Not box size
+     and not neighbour overlap; both are now excluded by measurement.
+  3. A non-planar background near the beam centre (19.2, last paragraph).
+
+Until at least 1 and 2 are done, PROFILE 3D is not usable on this data and
+no R-meas or Rfree quoted from it should be compared with the 2D path.
