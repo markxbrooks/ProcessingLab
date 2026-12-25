@@ -2567,9 +2567,16 @@ void run_process_profile_3d(
         print_process_image_row(frame, stats);
         batch_integrated += pr.reflections.size();
 
+        // Box size per reflection. The scalar is the beam-centre mean and
+        // tops out near 4 even when measured; the regional map carries the
+        // 5..9 px spread that the 2D path integrates with, and spot width
+        // grows with 2theta, so without the map the outer shells are
+        // truncated (section 19.2). extract_shoebox takes a scalar, so the
+        // lookup happens here, per seed.
         const int peak_half = req.measurement.peak_half_px >= 1
                                   ? req.measurement.peak_half_px
                                   : 5;
+        const auto& hbmap = req.measurement.half_box_map;
         const int bg_rim = req.measurement.bg_rim_px;
         for (const auto& p : pr.reflections) {
             const double dist = std::isfinite(p.phi_calc_deg)
@@ -2589,7 +2596,21 @@ void run_process_profile_3d(
             s.req.phi_calc_deg = p.phi_calc_deg;
             s.req.peak_frame = frame;
             s.req.nphi = nadd;
-            s.req.peak_half_px = peak_half;
+            if (hbmap) {
+                int pcol = 0;
+                int prow = 0;
+                diffraction::shoebox_peak_pixel(
+                    req.detector, req.integration, p.x_mm, p.y_mm, pcol, prow
+                );
+                s.req.peak_half_px = std::max(
+                    1,
+                    hbmap->at(
+                        static_cast<double>(pcol), static_cast<double>(prow)
+                    )
+                );
+            } else {
+                s.req.peak_half_px = peak_half;
+            }
             s.req.bg_rim_px = std::max(bg_rim, 8);
             s.req.centroid_max_shift_px = 12.0;
             s.dist = dist;
@@ -4094,22 +4115,13 @@ ControlGoResult ControlSession::go(
     // Owned here so the post-PROCESS write (after PARTIALS) can see it.
     std::unique_ptr<diffraction::ProfileShoeboxCollector> shoebox_collector;
 
-    if (state_.profile_3d) {
-        run_process_profile_3d(
-            *this,
-            acc,
-            crystal,
-            n_frames,
-            image_override,
-            image0,
-            path0,
-            first,
-            last,
-            osc_log,
-            sigmab,
-            sigmar
-        );
-    } else {
+    // The measurement box, the pooled profile and the per-chunk machinery
+    // below are built for BOTH paths. PROFILE 3D used to be dispatched here,
+    // above the measurement pre-pass, so it never reached it: spot_peak_half_px
+    // and half_box_map stayed unset and the box fell back to min(5,
+    // half-SEPARATION) = 3 px against the 2D arm's measured 5..9 px (section
+    // 19.2). The dispatch now sits after the pre-pass instead.
+
 
     int batch_first = first;
     std::size_t batch_integrated = 0;
@@ -4312,6 +4324,11 @@ ControlGoResult ControlSession::go(
     // converges slowly (thaumatin: distance +0.07 mm per 25-frame block,
     // tilt/twist held at 0 for 100 frames) while early frames lose intensity
     // outside the box.
+    // PROFILE 3D now reaches this too, and needs to: with the autoindex
+    // geometry the pre-pass below found 296 strong spots instead of 1796,
+    // too few to form the regional statistics, so half_box_max stayed unset
+    // and the box fell back to the beam-centre mean. The pre-pass is
+    // designed to run after this refinement.
     if (multi && want_periodic_postref) {
         const auto spt_name = !state_.autoindex.spot_file.empty() ? state_.autoindex.spot_file
                                                                    : state_.findspots.spot_file;
@@ -4553,6 +4570,23 @@ ControlGoResult ControlSession::go(
             }
         }
     }
+
+    if (state_.profile_3d) {
+        run_process_profile_3d(
+            *this,
+            acc,
+            crystal,
+            n_frames,
+            image_override,
+            image0,
+            path0,
+            first,
+            last,
+            osc_log,
+            sigmab,
+            sigmar
+        );
+    } else {
 
     // MOSFLM-style pre-refinement: refine geometry on the first block (two
     // cycles) before any frame is kept, so early batches are not integrated

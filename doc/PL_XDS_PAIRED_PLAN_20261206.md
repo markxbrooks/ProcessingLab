@@ -1590,16 +1590,103 @@ premise that failed. It would only be worth revisiting on a genuinely dense
 pattern, and only together with a background model that tolerates
 asymmetric rim loss.
 
-### 19.4 What PROFILE 3D still needs
+### 19.4 The pre-pass hoist: -0.2442 Rfree, PROFILE 3D is no longer broken
+
+Done. The dispatch moved below the measurement pre-pass, and the regional
+half-box map is now looked up per seed in run_process_profile_3d (the 3D
+arm's log went from neither sizing line to exactly the 2D arm's):
+
+    MEASUREMENT BOX: 1796 strong spots on 25 frame(s), sigma 0.69 x 0.72 px
+                     (region max 1.05 px) -> peak +-(2sigma + 1) = 9x9
+    REGIONAL BOX: 5x5 half-box map [5..9 px]
+
+Paired four-set Rfree, forced P41212, 1.50 A:
+
+    PL 2D            0.2093    Rwork 0.1752
+    3D before        0.4930    Rwork 0.4426
+    3D hoisted       0.2488    Rwork 0.2080    -0.2442, better 4/4
+
+Merging statistics move the same way:
+
+                     uniq    Rmeas all/in/out      I/sigma all/in/out
+    PL 2D           21904    0.138/0.066/0.866     4.6/12.3/1.0
+    3D before       21685    0.339/0.057/-28.329   1.4/11.4/0.0
+    3D hoisted      22624    0.215/0.120/1.509     4.9/21.6/0.7
+
+The negative outer-shell R-meas is gone, and <I>/sd now EXCEEDS the 2D path
+overall (4.9 vs 4.6) and strongly in the inner shell (21.6 vs 12.3) --
+consistent with the 3D box summing the whole reflection where the 2D path
+emits partials. Negative-intensity fraction at 2.03 A fell 0.371 -> 0.092.
+
+PROFILE 3D is still 0.0395 worse than the 2D path on Rfree (17.6 sigma,
+worse 4/4), so this does not make it the better path; it makes it a working
+one that can now be improved against a meaningful baseline.
+
+Two things worth recording about how this was done:
+
+  - A guard excluding PROFILE 3D from the IDXREF-style postrefinement (added
+    to keep box sizing attributable) DEFEATED the hoist: with the autoindex
+    geometry the pre-pass found 296 strong spots instead of 1796, too few to
+    form the regional statistics, so half_box_max stayed unset, the box fell
+    back to the beam-centre mean of 3 px, and the output was bit-identical
+    to before. The pre-pass is designed to run after that refinement. The
+    guarded run stands as the "neither" point of the series.
+  - The measured SCALAR is not enough. "peak +-(2sigma + 1) = 9x9" is a HALF
+    of 4, and the 5..9 px spread lives only in half_box_map, which neither
+    Shoebox.cpp nor Profile3d.cpp had ever consulted. Wiring the map is the
+    substance of the fix, not an increment on top of it.
+
+Known cap, and the next increment: Profile3d.cpp:429 and :504 skip any box
+whose peak_half differs from one global value (taken from the last box of
+the Pass-1 loop), so with a varying map many reflections fall back to
+summation only. The map holds ~5 distinct values here, so learning one
+profile per distinct peak_half is a bounded change and is the obvious next
+step.
+
+### 19.5 Review points checked against the code
+
+A review of the 3D path proposed five changes. Two were checkable and are
+recorded here; the rest are consistent with 19.2-19.4.
+
+  1. "Verify which columns aimless read; if it used I/SIGI the run did not
+     test the profile fit." Checked: aimless logs "Selection of intensity
+     type (Isum or Ipr) will be optimised" and "Profile fitted value Ipr
+     will be used for 1st scaling", so the profile channel WAS read. The
+     reality is the reverse of the concern -- the 3D arm never produced the
+     Imid combination table that the 2D arm did (2D compared Imid 1/2/3 and
+     chose 2), so it leaned on Ipr, which the shell tables show is its
+     WEAKER column. Pre-hoist 3D numbers were therefore weighted toward the
+     worse channel.
+  2. "Profile3d.cpp clips background-subtracted voxels at zero and
+     normalizes each learner by its peak maximum." CONFIRMED in code:
+
+         const double v = std::max(0.0, od - b);   // clips at zero
+         local[k] / peak_max;                      // peak-normalised
+
+     The 2D learner keeps signed values and normalises by volume. This is a
+     real and unaddressed bias source, and it compounds with the peak_half
+     grouping cap above. Not yet measured.
+
+  3. Resolution-dependent 3D profiles and subpixel alignment: consistent
+     with 19.2 (spot width grows with 2theta, which is why the regional map
+     mattered more than the scalar). Not attempted.
+  4. use_phi_bg is hardcoded false at ControlSession.cpp:2639 -- already
+     established. The NADD ablation is still unrun.
+  5. Negative outer-shell R-meas was diagnosed as net-negative sum(I) and is
+     gone after the hoist. Paired four-set Rfree has been the ranking metric
+     throughout.
+
+### 19.6 What PROFILE 3D still needs
 
 In order of measured size:
 
-  1. The measurement pre-pass, hoisted out of the else branch at :4097, and
-     extract_shoebox consulting half_box_map. Worth -0.098 Rfree on the
-     PEAKHALF 9 evidence, and the only change with a demonstrated win.
-  2. Whatever still separates 0.395 from the 2D path's 0.209. Not box size
-     and not neighbour overlap; both are now excluded by measurement.
-  3. A non-planar background near the beam centre (19.2, last paragraph).
+  1. DONE (19.4): the pre-pass hoist plus the regional map, -0.2442 Rfree.
+  2. One profile per distinct peak_half, lifting the Profile3d.cpp:429/:504
+     cap so the profile column is not mostly summation fallback.
+  3. The learner's zero-clip and peak normalisation (19.5 item 2).
+  4. Whatever then separates 0.2488 from the 2D path's 0.2093. Not box size
+     and not neighbour overlap; both are excluded by measurement.
+  5. A non-planar background near the beam centre (19.2, last paragraph).
 
-Until at least 1 and 2 are done, PROFILE 3D is not usable on this data and
-no R-meas or Rfree quoted from it should be compared with the 2D path.
+PROFILE 3D is now usable. Any comparison of it with the 2D path must still
+force the space group (19.1).
