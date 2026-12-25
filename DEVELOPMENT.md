@@ -4,6 +4,44 @@ Notes for working on ProcessingLab itself. For building and running it,
 see [README.md](README.md). For the command-line reference, see
 [USAGE.md](USAGE.md).
 
+## Run `./configure` first on a fresh clone
+
+The Makefiles are **not** in git. `configure` generates nine of them —
+the seven in `AC_CONFIG_FILES` (`configure.ac`), plus one each under
+`third_party/cbf` and `third_party/jpg`, which have their own `configure`
+scripts — along with `config.h`, `config.status` and `config.log`. All of
+those are generated per machine and are ignored, so a fresh clone has no
+top-level `Makefile` and `make` fails until you run:
+
+```bash
+./configure                            # or --with-ccp4-prefix=/Applications/ccp4-9
+(cd third_party/cbf && ./configure)    # vendored CBFlib has its own configure
+```
+
+Nothing in the build ever invoked `third_party/cbf/configure` before, because
+`third_party/cbf/Makefile` was committed; `make cbf-lib` just runs
+`${MAKE}` in that directory. Run it once per clone. `third_party/jpg` also
+ships a `configure`, but nothing currently builds it.
+
+`configure` itself **is** tracked, so this needs no `autoreconf` and no
+autotools installation. What is tracked is the input side: `configure.ac`,
+`configure`, the nine `Makefile.in`, `config.h.in`, `aclocal.m4`,
+`macros/*.m4`, `config.guess` and `config.sub`.
+
+These were tracked until 2026-12-25 and caused repeated merge conflicts:
+every `configure` run rewrites them with that machine's `prefix`, installer
+and FFTW paths, so a macOS and a Linux checkout fought over the same files
+on every merge. Out-of-tree (`VPATH`) builds would be the usual remedy, but
+only `third_party/jpg/Makefile.in` is automake-generated and supports
+`@srcdir@`; the top-level, `mosflm`, `src/dps/*` and `third_party/cbf`
+inputs are hand-written with no `srcdir` handling, so `../configure` from a
+build directory would look for sources in the wrong place.
+
+None of this affects `processing-lab` itself: its CMake build reads no
+`config.h` and no generated Makefile, and `ctest` passes without
+`./configure` having been run at all. The autoconf side exists for the
+Fortran `ipmosflm` oracle and the vendored libraries.
+
 ## Direct CMake builds
 
 The top-level `make` drives CMake in `processing-lab/build`. To configure
