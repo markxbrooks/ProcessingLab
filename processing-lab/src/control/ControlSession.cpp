@@ -5202,7 +5202,38 @@ ControlGoResult ControlSession::go(
         row("  cache key", sec(Stage::MaskKey), true);
         row("  mask rebuild", sec(Stage::TrustedMask), true);
         row("integrate", itg, false);
+        row("  postref probe", sec(Stage::PostRefProbe), true);
+        row("  predict", sec(Stage::Predict), true);
+        row("  box sizing", sec(Stage::BoxSize), true);
+        row("  fit / measure", sec(Stage::Fit), true);
+        row("  rows + metadata", sec(Stage::Rows), true);
         std::cout << "  --\n";
+        using util::StageTally;
+        using util::Tally;
+        const auto cand = StageTally::get(Tally::PredCandidates);
+        if (cand > 0) {
+            auto tal = [&](const char* name, Tally t) {
+                const auto n = StageTally::get(t);
+                std::cout << "  " << std::left << std::setw(24) << name
+                          << std::right << std::setw(14) << n
+                          << std::setw(8) << std::fixed << std::setprecision(1)
+                          << (100.0 * static_cast<double>(n) /
+                              static_cast<double>(cand))
+                          << "%\n";
+            };
+            std::cout << "  prediction candidates, and what survives each"
+                         " filter\n";
+            std::cout << "  " << std::left << std::setw(24)
+                      << "  predict calls" << std::right << std::setw(14)
+                      << StageTally::get(Tally::PredCalls) << "\n";
+            tal("  h/k/l triples", Tally::PredCandidates);
+            tal("  past resolution", Tally::PredPastResolution);
+            tal("  past absences", Tally::PredPastAbsence);
+            tal("  past cusp", Tally::PredPastCusp);
+            tal("  Ewald phi roots", Tally::PredPhiRoots);
+            tal("  emitted", Tally::PredAccepted);
+            std::cout << "  --\n";
+        }
         std::cout << "  parallel total          " << std::fixed
                   << std::setprecision(2) << std::setw(10) << par << "\n";
         std::cout << "  collect (serial)        " << std::setw(10) << col

@@ -1,5 +1,7 @@
 #include "mosflm/diffraction/ReflectionPredictor.hpp"
 
+#include "mosflm/util/StageAccount.hpp"
+
 #include "mosflm/geometry/LabFrame.hpp"
 #include "mosflm/geometry/ReciprocalLattice.hpp"
 #include "mosflm/geometry/UnitCell.hpp"
@@ -163,12 +165,18 @@ PredictionResult predict_rocking(
     const Eigen::Matrix3d a_recip = recip.cell.orthogonalization_matrix();
 
     std::vector<PredictedReflection> spots;
+    std::int64_t n_cand = 0;
+    std::int64_t n_res = 0;
+    std::int64_t n_abs = 0;
+    std::int64_t n_cusp = 0;
+    std::int64_t n_roots = 0;
     for (int h = -max_h; h <= max_h; ++h) {
         for (int k = -max_k; k <= max_k; ++k) {
             for (int l = -max_l; l <= max_l; ++l) {
                 if (h == 0 && k == 0 && l == 0) {
                     continue;
                 }
+                ++n_cand;
                 // Resolution first: it rejects the corners of the h/k/l box,
                 // the large majority of candidates, for one 3x3 matvec. The
                 // systematic-absence test walks the group operations, so
@@ -180,9 +188,11 @@ PredictionResult predict_rocking(
                     (st.exclude_ice_rings && in_ice_ring_shell(d_A))) {
                     continue;
                 }
+                ++n_res;
                 if (filter_abs && gops.is_systematically_absent({h, k, l})) {
                     continue;
                 }
+                ++n_abs;
                 const Eigen::Vector3d q0 = UB * Eigen::Vector3d(h, k, l);
                 const double qn = q0.norm();
                 // Near-spindle (cusp) means q nearly PARALLEL to the axis,
@@ -196,7 +206,9 @@ PredictionResult predict_rocking(
                     std::fabs(axis.dot(q0)) / qn > 1.0 - st.cusp_fraction) {
                     continue;
                 }
+                ++n_cusp;
                 for (double phic : ewald_phi_solutions_about_axis_deg(q0, lambda, axis)) {
+                    ++n_roots;
                     // Unwrap φc to the period nearest this frame.
                     phic += 360.0 * std::round((fmid - phic) / 360.0);
                     const Eigen::Vector3d s1 = s0 + rotation_about_axis_deg(axis, phic) * q0;
@@ -258,6 +270,18 @@ PredictionResult predict_rocking(
                 }
             }
         }
+    }
+    if (util::StageAccount::enabled()) {
+        util::StageTally::add(util::Tally::PredCalls, 1);
+        util::StageTally::add(util::Tally::PredCandidates, n_cand);
+        util::StageTally::add(util::Tally::PredPastResolution, n_res);
+        util::StageTally::add(util::Tally::PredPastAbsence, n_abs);
+        util::StageTally::add(util::Tally::PredPastCusp, n_cusp);
+        util::StageTally::add(util::Tally::PredPhiRoots, n_roots);
+        util::StageTally::add(
+            util::Tally::PredAccepted,
+            static_cast<std::int64_t>(spots.size())
+        );
     }
     std::sort(spots.begin(), spots.end(), [](const auto& a, const auto& b) {
         return std::tie(a.h, a.k, a.l, a.phi_calc_deg) <

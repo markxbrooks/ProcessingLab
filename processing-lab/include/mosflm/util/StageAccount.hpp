@@ -28,6 +28,11 @@ enum class Stage : std::size_t {
     TrustedMask,    ///< build_trusted_mask + DEFPIX merge (a part of Request)
     MaskBlock,      ///< whole cached-mask section, hits included (part of Request)
     MaskKey,        ///< building the cache key string (part of MaskBlock)
+    PostRefProbe,   ///< postrefinement probe predict + refine (part of Integrate)
+    Predict,        ///< ReflectionPredictor::predict (part of Integrate)
+    BoxSize,        ///< sizing the MEAS peak box from the image (part of Integrate)
+    Fit,            ///< profile fit / MEAS / summation dispatch (part of Integrate)
+    Rows,           ///< per-observation metadata and MTZ/MOSFLM rows (part of Integrate)
     Count
 };
 
@@ -70,6 +75,59 @@ private:
     using Counters = std::array<
         std::atomic<std::int64_t>,
         static_cast<std::size_t>(Stage::Count)
+    >;
+
+    static Counters& counters() noexcept {
+        static Counters c{};
+        return c;
+    }
+};
+
+/// Counts, not times: how many candidates survive each filter of the
+/// prediction loop. The loop runs (2h+1)(2k+1)(2l+1) times per frame, far
+/// too often to clock individually -- a `steady_clock` read per candidate
+/// would cost more than the work it measures. Counting is a register
+/// increment per candidate and one atomic add per frame, so the shape of
+/// the cost is measurable where its timing is not.
+enum class Tally : std::size_t {
+    PredCalls = 0,        ///< predict_rocking invocations
+    PredCandidates,       ///< h/k/l triples entered
+    PredPastResolution,   ///< survived dmin/dmax (+ ice rings)
+    PredPastAbsence,      ///< survived systematic absences
+    PredPastCusp,         ///< survived the near-spindle test
+    PredPhiRoots,         ///< Ewald phi solutions examined
+    PredAccepted,         ///< reflections emitted
+    Count
+};
+
+/// Process-wide counts, gated on the same flag as StageAccount.
+class StageTally {
+public:
+    static void add(Tally t, std::int64_t n) noexcept {
+        if (n == 0) {
+            return;
+        }
+        counters()[static_cast<std::size_t>(t)].fetch_add(
+            n, std::memory_order_relaxed
+        );
+    }
+
+    static std::int64_t get(Tally t) noexcept {
+        return counters()[static_cast<std::size_t>(t)].load(
+            std::memory_order_relaxed
+        );
+    }
+
+    static void reset() noexcept {
+        for (auto& c : counters()) {
+            c.store(0, std::memory_order_relaxed);
+        }
+    }
+
+private:
+    using Counters = std::array<
+        std::atomic<std::int64_t>,
+        static_cast<std::size_t>(Tally::Count)
     >;
 
     static Counters& counters() noexcept {

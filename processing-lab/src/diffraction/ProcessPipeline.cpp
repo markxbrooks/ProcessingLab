@@ -3,6 +3,7 @@
 #include "mosflm/diffraction/LpCorrection.hpp"
 #include "mosflm/geometry/LabFrame.hpp"
 #include "mosflm/geometry/ReflectionFrame.hpp"
+#include "mosflm/util/StageAccount.hpp"
 
 #include <algorithm>
 #include <ostream>
@@ -1175,6 +1176,7 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
     PredictionSettings prediction = request.prediction;
 
     if (request.enable_postrefinement) {
+        const util::ScopedStage probe_stage(util::Stage::PostRefProbe);
         PredictionRequest probe = {
             crystal,
             orientation,
@@ -1216,7 +1218,10 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
     pred_req.detector = request.detector;
     pred_req.scan = request.scan;
     pred_req.settings = prediction;
-    out.predictions = ReflectionPredictor{}.predict(pred_req).reflections;
+    {
+        const util::ScopedStage predict_stage(util::Stage::Predict);
+        out.predictions = ReflectionPredictor{}.predict(pred_req).reflections;
+    }
 
     // Size the MEAS peak box from the image (MOSFLM raster / CONTROL
     // SpotExtent) when the caller left peak_half unset. SEPARATION alone
@@ -1227,6 +1232,7 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         measurement.peak_half_px < 0 &&
         !(measurement.half_box_map &&
           !measurement.half_box_map->half_box.empty())) {
+        const util::ScopedStage box_stage(util::Stage::BoxSize);
         const double beam_x = request.integration.image_beam_x_mm;
         const double beam_y = request.integration.image_beam_y_mm;
         const double px = std::max(request.detector.pixel_size_x_mm, 1e-9);
@@ -1269,6 +1275,8 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
         request.integration
     };
 
+    {
+    const util::ScopedStage fit_stage(util::Stage::Fit);
     if (request.use_profile) {
         StandardProfileSettings ps = request.profile;
         ps.box = measurement;
@@ -1299,6 +1307,9 @@ ProcessResult ProcessPipeline::run(const ProcessRequest& request) const {
     } else {
         out.integrated = SummationIntegrator{}.integrate(ireq);
     }
+    }
+
+    const util::ScopedStage rows_stage(util::Stage::Rows);
 
     // Index predictions by (h,k,l) for φ / partial metadata.
     struct PredMeta {
