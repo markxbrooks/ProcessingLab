@@ -998,10 +998,48 @@ is the only change so far that has actually reduced PROCESS peak memory.
 Byte-identical (`9e8a1a26...` on 100 frames, `98c7ffda...` on the 12-frame
 default), ctest 92/92.
 
-### 16.4 Still open
+### 16.4 Where atan2 and hypot come from: measured, and left alone
 
-`atan2` + `hypot` at 6.5% of the request subtree are real work, not waits,
-and `build_trusted_mask` is the only caller of those in this path -- but it
-shows just 1.0%, so the transcendentals are being reached from somewhere
-else in `request` that the cache of section 12.2 does not cover. That is the
-remaining thread, and it needs a probe rather than another subtree parse.
+The subtree parse put `atan2` + `hypot` + `sin` at 6.5% of `request` while
+crediting `build_trusted_mask` itself with only 1.0%, which read as though
+the transcendentals were reached from somewhere the section 12.2 cache does
+not cover. They are not: they are that function's own children, and the
+parse simply credits a leaf to the subtree rather than to its immediate
+parent.
+
+`TrustedRegion.cpp` does, per pixel, exactly what the profile shows --
+`hypot(dc, dr)` for the radius test, then `d_of_pixel` with a second
+`hypot`, an `atan2` and a `sin`. On an 18.1 Mpixel Eiger that is ~72 M
+transcendental calls per rebuild.
+
+A dedicated probe (`Stage::TrustedMask`, inside the cache-miss branch, so it
+counts rebuilds only) prices it, 300 frames:
+
+```
+    request                    46.18    16.3%
+      trusted mask build        5.86     2.1%
+    integrate                 205.86    72.9%
+```
+
+**2.1% of parallel CPU.** The section 12.2 cache already took this from
+per-frame to per-POSTREFINE-block (96 rebuilds over a 2400-frame sweep
+instead of 2400), and that was the win -- it moved `build_trusted_mask` from
+the 4th-largest leaf, ~29% of leaf time, to this.
+
+Removing the transcendentals outright is possible and exact: `d_of_pixel` is
+strictly decreasing in radius, so `d < dmin` is `rad > rad(dmin)` and
+`d > dmax` is `rad < rad(dmax)`, with `rad(d) = dist * tan(2 asin(lambda /
+2d))` computed twice per rebuild instead of per pixel. Doing it without
+risking a boundary pixel flipping on floating-point rounding needs a guard
+band around each threshold where the exact form still runs.
+
+**Not worth building.** The ceiling is 2.1%, the realistic gain is nearer
+1.5% once the loop and the stores remain, and GAPFIT was judged below the
+bar at 1.3-1.6 sigma for a change with far better odds of mattering. Noted
+here so the next person does not re-derive the inversion.
+
+### 16.5 Still open
+
+`request` is 16.3% of parallel CPU and the mask build is 2.1% of it. What
+the other 14.2% is has not been attributed. That is the open question, and
+section 15's probes are the tool for it -- not another subtree parse.

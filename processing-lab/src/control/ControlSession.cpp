@@ -3240,6 +3240,7 @@ diffraction::ProcessRequest ControlSession::make_process_request(
             if (trusted_cache_ && trusted_cache_key_ == key) {
                 trusted = trusted_cache_;
             } else {
+                const util::ScopedStage mask_probe(util::Stage::TrustedMask);
                 auto built = std::make_shared<std::vector<std::uint8_t>>(
                     diffraction::build_trusted_mask(image, det, tr));
                 if (defpix_mask_ &&
@@ -5195,6 +5196,7 @@ ControlGoResult ControlSession::go(
         row("hdf5 locked", held, true);
         row("decode", dec, true);
         row("request", req, false);
+        row("trusted mask build", sec(Stage::TrustedMask), true);
         row("integrate", itg, false);
         std::cout << "  --\n";
         std::cout << "  parallel total          " << std::fixed

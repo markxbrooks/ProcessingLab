@@ -25,6 +25,7 @@ enum class Stage : std::size_t {
     Request,        ///< make_process_request (geometry, masks, prediction setup)
     Integrate,      ///< ProcessPipeline::run
     Collect,        ///< serial consumer: append, log, postrefine
+    TrustedMask,    ///< build_trusted_mask + DEFPIX merge (a part of Request)
     Count
 };
 
