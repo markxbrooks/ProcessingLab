@@ -1090,9 +1090,151 @@ section before the parallel region opens, and the threads would never
 contend for it at all. Not done here: 2% of wall, against the 2-sigma bar
 that GAPFIT failed at 1.3-1.6 sigma.
 
-### 16.7 Still open
+### 16.7 Integrate bisected in section 17
 
-`integrate` is 70.5% of parallel CPU and has never been bisected. Both
-accepted performance wins so far (12.2 trusted-mask cache, 12.3 matrix
-hoist) came out of `request` and the prediction loops; `integrate` is now
-the only large column with no internal attribution.
+`integrate` is ~70% of parallel CPU. Section 17 bisects it.
+
+## 17. Bisecting integrate: prediction costs 3x what integration costs
+
+### 17.1 The five sub-stages
+
+`ProcessPipeline::run` divides into the postrefinement probe, the main
+predict, the peak-box sizing, the integration dispatch (profile fit / MEAS /
+summation) and the per-observation row building. Five probes, one per phase.
+300 frames, shipped config, 10 threads, two runs at different machine load:
+
+```
+                        run A              run B
+    integrate         188.11  70.9%     117.68  64.9%
+      postref probe     0.00   0.0%       0.00   0.0%
+      predict         141.15  53.2%      83.34  45.9%
+      box sizing        0.00   0.0%       0.00   0.0%
+      fit / measure    46.26  17.4%      33.85  18.7%
+      rows + metadata   0.70   0.3%       0.50   0.3%
+```
+
+The partition closes to the rounding: 83.34 + 33.85 + 0.50 = 117.69 against
+integrate's 117.68. There is no unattributed remainder.
+
+**Prediction costs 2.5-3.5x what integration costs.** Across three runs the
+ratio was 3.54, 3.05 and 2.46. The stage that produces the intensities --
+profile fitting, background, summation, the entire numerical core -- is
+17-19% of parallel CPU. Deciding *which* reflections to integrate is 46-53%.
+
+Two zero rows are correct, not broken probes:
+
+- `postref probe` is 0.00 because `pipeline_postref` requires
+  `postrefine_period <= 0` (ControlSession.cpp:3327). With the shipped
+  periodic POSTREFINE the in-pipeline probe predict is skipped and
+  refinement happens in the serial consumer, inside `collect`.
+- `box sizing` is 0.00 because `half_box_map` is populated, so the
+  image-sizing branch never runs. That confirms the regional box map is
+  active on this path.
+
+### 17.2 Inside predict: 757 candidates per reflection emitted
+
+Clocking the prediction loop per candidate is not possible -- it runs
+~2.8M times per call, and a `steady_clock` read costs more than the work it
+would measure. So `Tally` counts instead: a register increment per
+candidate, one atomic add per frame. Same 300 frames:
+
+```
+  predict calls                    375
+  h/k/l triples             1046312250   100.0%
+  past resolution            505721750    48.3%
+  past absences              505721750    48.3%
+  past cusp                  505721750    48.3%
+  Ewald phi roots            955665950    91.3%
+  emitted                      1381727     0.1%
+```
+
+375 calls for 300 frames: FINDSPOTS (`RANGE 1 50`) and the probe passes
+predict too. Per call that is 2.79M candidates, 1.35M surviving resolution,
+2.55M Ewald root evaluations and 3685 reflections emitted.
+
+The two ratios that matter are independent of the call count:
+
+- **757 h/k/l triples examined per reflection emitted.**
+- **692 Ewald root evaluations per reflection emitted** -- each one a
+  rotation matrix, a cross product, two norms, a `hypot` and two `norm_cdf`.
+
+### 17.3 Two filters that reject nothing
+
+`past absences` equals `past resolution` to the digit, and `past cusp`
+equals `past absences` to the digit. Neither rejects a single candidate.
+
+`exclude_cusp` defaults false, so that test never runs -- expected.
+
+The absence test is more interesting: it *does* run. `SYMMETRY 75` is P4, a
+pure 4-fold rotation with no centering and no screw axes, so **P4 has no
+systematic absences at all**. `gops.is_systematically_absent` is called on
+all 505.7M survivors and rejects none of them.
+
+That is a provable no-op, not a judgement call. Systematic absences arise
+only from centering or from operations carrying a translation, so a group
+whose `cen_ops` is trivial and whose operations all have zero translation
+cannot produce one. Hoisting that test out of the loop would remove 505.7M
+group-operation walks per 300 frames for P4, P1 and every other
+absence-free group, with no change to the accepted set. Not done here; this
+section records it.
+
+Note this does not make section 12.3's reordering wrong. Running resolution
+before absences is still correct and still saves the walk on rejected
+candidates; it is simply inert in a group that has no absences.
+
+### 17.4 The structural finding: almost all of predict is frame-invariant
+
+Within a POSTREFINE chunk the geometry is frozen -- that is precisely why
+`chunk_size` is pinned to the postrefinement period (section 14.1). Walk
+`predict_rocking` against that fact:
+
+| quantity | depends on | varies per frame? |
+| --- | --- | --- |
+| `d_A` | cell, h/k/l | no |
+| `q0 = UB * hkl` | orientation, h/k/l | no |
+| `phic` (Ewald roots) | q0, lambda, axis | no |
+| `zeta`, `sigma` | q0, axis, mosaicity | no |
+| `s1`, `x_mm`, `y_mm` | q0, phic, detector | no |
+| period unwrap of `phic` | `fmid` | choice of period only |
+| reach window test | `f0`, `f1` | **yes** |
+| `frac` | `f0`, `f1`, `sigma` | **yes** |
+
+Everything but the last two is identical for every frame in the chunk. PL
+recomputes all of it from scratch 375 times: 1.05 billion resolution tests
+and 956 million Ewald root solutions for a table that changes 12 times over
+a 300-frame run.
+
+This is the algorithmic gap with XDS, and it is almost certainly the whole
+of the ~7x CPU difference. XDS generates the reciprocal-lattice points once
+and walks the frames past them.
+
+### 17.5 What the fix would look like
+
+Build the invariant table once per chunk -- `(h, k, l, phic, zeta, sigma,
+x_mm, y_mm)` for every root that lands on the detector -- sort it by
+`phic`, and per frame binary-search the window `[f0 - reach, f1 + reach]`
+and compute only `frac`. The per-frame cost would fall from 2.8M candidate
+evaluations to a range scan over a few thousand entries.
+
+Projected: predict goes from ~46-53% of parallel CPU to near zero, which on
+the shipped sweep is roughly a 2x PROCESS speedup -- far larger than the
+37% the two caches in section 12 bought together.
+
+It is also a genuine refactor, not a cache: the table has to be invalidated
+on every geometry change, it must be built in the serial section (the same
+place the trusted mask should move to, section 16.6), and `predict` is on
+the correctness-critical path in a way the mask is not. A byte-identity
+requirement makes it tractable -- any deviation in the emitted set is a bug
+-- but it is days of work, not hours.
+
+### 17.6 What this changes about the earlier conclusions
+
+Section 15 read the HDF5 mutex at 2% and concluded the limit was not I/O.
+That stands. Section 16 found `request` to be mostly lock blocking. That
+stands too. But both were looking for the bottleneck in the wrong half of
+the program: it is in `integrate`, and within `integrate` it is not the
+integration.
+
+Section 12.3 hoisted the reciprocal matrix out of the prediction loops for
+a measured 11% -- the right region, reached by reading the code rather than
+the profile. Section 17 says that region holds roughly another 2x.
