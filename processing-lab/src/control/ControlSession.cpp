@@ -2705,6 +2705,29 @@ void run_process_profile_3d(
     }
     std::cout << "  PROFILE 3D: fitted " << n_ok << " / " << obs.size()
               << " unique HKL (shoeboxes=" << boxes.size() << ")\n";
+    {
+        // Box sizes in play and whether the profile column is actually live.
+        // Profiles are learned per peak_half (the regional map gives several),
+        // so a starved group silently falls back to summation.
+        std::map<int, int> by_half;
+        for (const auto& b : boxes) {
+            if (b.ok) {
+                ++by_half[b.peak_half];
+            }
+        }
+        std::size_t n_prof = 0;
+        for (const auto& o : obs) {
+            if (o.profile_ok) {
+                ++n_prof;
+            }
+        }
+        std::cout << "  PROFILE 3D: peak_half";
+        for (const auto& kv : by_half) {
+            std::cout << ' ' << kv.first << ':' << kv.second;
+        }
+        std::cout << "; profile fitted " << n_prof << " / " << obs.size()
+                  << " (min_learners " << s3.min_learners << ")\n";
+    }
 }
 
 /// REEK margin used by PROCESS prediction and the corner-resolution limit.
