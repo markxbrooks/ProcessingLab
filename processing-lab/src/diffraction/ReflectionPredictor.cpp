@@ -1,5 +1,6 @@
 #include "mosflm/diffraction/ReflectionPredictor.hpp"
 
+#include "mosflm/crystal/SpaceGroupInfo.hpp"
 #include "mosflm/util/StageAccount.hpp"
 
 #include "mosflm/geometry/LabFrame.hpp"
@@ -153,10 +154,16 @@ PredictionResult predict_rocking(
         st.apply_reek_detector_margin ? st.detector_margin_px : 0.0;
 
     gemmi::GroupOps gops;
-    const bool filter_abs =
+    bool filter_abs =
         st.apply_systematic_absences && request.crystal.spacegroup != nullptr;
     if (filter_abs) {
         gops = request.crystal.spacegroup->operations();
+        // A group with no absences at all (P1, P4, ...) would have the test
+        // called once per resolution survivor -- 505.7M times over 300
+        // thaumatin frames -- and reject none of them. Decide once.
+        if (crystal::SpaceGroupInfo::has_no_systematic_absences(gops)) {
+            filter_abs = false;
+        }
     }
     const int max_h = static_cast<int>(std::ceil(cell.a / st.dmin_A)) + 1;
     const int max_k = static_cast<int>(std::ceil(cell.b / st.dmin_A)) + 1;
@@ -372,11 +379,15 @@ PredictionResult ReflectionPredictor::predict(
             : request.settings.ewald_tolerance_Ainv;
 
     gemmi::GroupOps gops;
-    const bool filter_abs =
+    bool filter_abs =
         request.settings.apply_systematic_absences &&
         request.crystal.spacegroup != nullptr;
     if (filter_abs) {
         gops = request.crystal.spacegroup->operations();
+        // Same hoist as the rocking path above.
+        if (crystal::SpaceGroupInfo::has_no_systematic_absences(gops)) {
+            filter_abs = false;
+        }
     }
 
     const int max_h =

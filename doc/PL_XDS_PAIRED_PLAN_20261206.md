@@ -1173,10 +1173,9 @@ all 505.7M survivors and rejects none of them.
 That is a provable no-op, not a judgement call. Systematic absences arise
 only from centering or from operations carrying a translation, so a group
 whose `cen_ops` is trivial and whose operations all have zero translation
-cannot produce one. Hoisting that test out of the loop would remove 505.7M
-group-operation walks per 300 frames for P4, P1 and every other
-absence-free group, with no change to the accepted set. Not done here; this
-section records it.
+cannot produce one.
+
+**Hoisted in section 17.7.**
 
 Note this does not make section 12.3's reordering wrong. Running resolution
 before absences is still correct and still saves the walk on rejected
@@ -1227,7 +1226,78 @@ the correctness-critical path in a way the mask is not. A byte-identity
 requirement makes it tractable -- any deviation in the emitted set is a bug
 -- but it is days of work, not hours.
 
-### 17.6 What this changes about the earlier conclusions
+### 17.7 The absence test, hoisted: correct, and too small to measure here
+
+`SpaceGroupInfo::has_no_systematic_absences(gops)` decides once per predict
+call what the loop was deciding 1.35M times:
+
+```cpp
+for (const auto& c : gops.cen_ops) {        // centring
+    if (c[0] != 0 || c[1] != 0 || c[2] != 0) return false;
+}
+for (const auto& op : gops.sym_ops) {       // screw axes, glides
+    if (op.tran[0] != 0 || op.tran[1] != 0 || op.tran[2] != 0) return false;
+}
+return true;
+```
+
+This mirrors gemmi's own `is_systematically_absent`, which reports an
+absence only when a centring vector or an operation's translation gives a
+non-integral phase for an hkl that operation leaves fixed. With every
+translation zero, `has_phase_shift` reduces to `0 % DEN != 0`, which is
+false for every hkl. Both prediction paths now clear `filter_abs` when the
+predicate holds.
+
+The predicate is sufficient, not necessary: a false answer costs only the
+per-reflection test, which is always correct. So the test
+(`tests/unit/test_absence_hoist.cpp`) checks the **implication** rather than
+a list of group names -- for every one of the 230 space groups where the
+predicate returns true, gemmi must find no absence anywhere in
+|h|,|k|,|l| <= 8. It also checks the reverse loosely: every group the
+predicate rejects does contain a real absence, so it is not needlessly
+conservative anywhere in the table.
+
+#### Size: computed, not measured
+
+An isolated micro-benchmark puts one P4 absence test at **6.97 ns**, and
+finds zero absences in 10.8M reflections -- confirming the no-op
+independently of the unit test. Against the measured 505,721,750 calls per
+300 frames:
+
+```
+505,721,750 x 6.97 ns = 3.52 s of thread-summed CPU
+                      = 2.1% of the ~170 s user CPU for the run
+                      ~ 0.5 s of wall
+```
+
+**End-to-end A/B cannot resolve that on this machine.** Fourteen runs, two
+prebuilt binaries, interleaved arms:
+
+```
+wall   base  36.27 37.05 33.48 36.26   hoist  33.92 33.71 40.07 37.49
+user   base 173.74 182.38 152.98       hoist 161.49 197.27 158.16
+```
+
+Paired deltas scatter either way; the user-CPU t statistic is 0.33. Load
+average swung from 7 to 26 during testing with McAfee StatefulFirewall
+active (section 12.5), and user CPU proved as noisy as wall -- contention
+inflates the work itself, not just the preemption. A 2% effect sits well
+inside +/-9% run-to-run noise.
+
+#### Why it is kept anyway
+
+Unlike GAPFIT or DIVBOX, this is not a lever with a tradeoff to judge: it
+changes no output at all. `process.mtz` was byte-identical in all fourteen
+A/B runs (`a04cd3d9...`) and on the 12-frame default path
+(`98c7ffda...`). The question is therefore not "is the gain significant"
+but "is it strictly less work", and it is: 505.7M calls removed, 375
+predicate evaluations added. ctest 93/93.
+
+The honest summary is that this is a 1-2% change recorded with its true
+size rather than a measured win. It was worth doing because it is provable
+and free; it is not worth repeating the measurement on this hardware.
+
+### 17.8 What this changes about the earlier conclusions
 
 Section 15 read the HDF5 mutex at 2% and concluded the limit was not I/O.
 That stands. Section 16 found `request` to be mostly lock blocking. That

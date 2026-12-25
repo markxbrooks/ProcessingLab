@@ -560,6 +560,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_failure_gate PRIVATE processinglab_geometry)
     add_test(NAME failure_gate COMMAND test_failure_gate)
 
+    add_executable(test_absence_hoist
+        tests/unit/test_absence_hoist.cpp
+    )
+    target_link_libraries(test_absence_hoist PRIVATE processinglab_geometry)
+    add_test(NAME absence_hoist COMMAND test_absence_hoist)
+
     add_executable(test_positional_refinement
         tests/unit/test_positional_refinement.cpp
     )
