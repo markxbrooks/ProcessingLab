@@ -1755,6 +1755,58 @@ recorded here; the rest are consistent with 19.2-19.4.
      gone after the hoist. Paired four-set Rfree has been the ranking metric
      throughout.
 
+### 19.5a The learner's zero-clip and peak normalisation: tested, reverted
+
+19.5 item 2 flagged these as a real bias source. Both were changed to match
+the 2D learner (StandardProfile.cpp:504): signed background-subtracted
+values instead of std::max(0.0, od - b), and per-learner unit VOLUME instead
+of the learner's noisy peak maximum. flux_weighted was deliberately NOT
+adopted -- it is off by default in 2D and FLUXWEIGHT is an already-rejected
+lever, so the 3D path mirrors the 2D default rather than the estimator the
+comment there prefers.
+
+One correction to the premise first: peak-maximum normalisation is NOT by
+itself a bias source. Pass 2 computes iprf = numer * pr_1 / pr_p2, and under
+P -> P/V both numer -> numer/V and pr_p2 -> pr_p2/V^2, so the pr_1 factor
+makes the estimate exactly SCALE-INVARIANT. What the normalisation choice
+changes is the relative weight of learners when pooling, not any intensity.
+The first-order defect is the zero-clip alone.
+
+Measured, 100 frames, forced P41212, four shared free sets:
+
+    Rfree   before 0.2488   after 0.2488   (identical in all four sets)
+    Rmeas   before 0.215/0.120/1.509       after 0.215/0.120/1.509
+    I/sigma before 4.9/21.6/0.7            after 4.9/21.6/0.7
+
+The MTZs genuinely differ (2e3e86af vs 80860a34), as do every intermediate
+refinement artefact, so this is convergence to within 4-decimal rounding and
+not a stale run. The summation column is untouched, as expected. The PROFILE
+column moved, and moved DOWN:
+
+    d (A)    IPR before   IPR after   2D IPR    fP<0 before -> after
+     5.14       51.4        45.2       54.5       0.027 -> 0.027
+     3.04       34.1        28.0       39.6       0.050 -> 0.053
+     2.37       11.0         9.0       13.9       0.078 -> 0.087
+     2.03        5.7         4.6        8.1       0.118 -> 0.130
+     1.79        2.0         1.6        3.4       0.222 -> 0.241
+     1.33        0.2         0.2        0.2       0.564 -> 0.592
+
+I/sigma on the profile column fell in every shell (11.63 -> 11.27, 6.25 ->
+5.84, 2.97 -> 2.74, ...) and the negative fraction rose in every shell but
+the first.
+
+The direction is genuinely ambiguous. A clipped learner carries a positive
+pedestal, which the 2D comment says over-reads sharp spots, so a LOWER IPR
+is what correcting it should produce -- and 3D's IPR was 22% above its own
+Isum before and 7% above after, against 2D's 20%. But more NEGATIVE profile
+intensities in every shell is hard to read as a better estimator, and there
+is no compensating gain anywhere.
+
+REVERTED: no measured benefit on the ranking metric, a measurably noisier
+profile column, and the theoretical argument cuts both ways here. Worth
+revisiting only alongside whatever else is holding the 3D profile column
+back, since on this data aimless' Imid selection absorbs the whole change.
+
 ### 19.6 What PROFILE 3D still needs
 
 In order of measured size:
