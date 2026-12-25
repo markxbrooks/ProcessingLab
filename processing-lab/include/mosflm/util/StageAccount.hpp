@@ -26,6 +26,8 @@ enum class Stage : std::size_t {
     Integrate,      ///< ProcessPipeline::run
     Collect,        ///< serial consumer: append, log, postrefine
     TrustedMask,    ///< build_trusted_mask + DEFPIX merge (a part of Request)
+    MaskBlock,      ///< whole cached-mask section, hits included (part of Request)
+    MaskKey,        ///< building the cache key string (part of MaskBlock)
     Count
 };
 

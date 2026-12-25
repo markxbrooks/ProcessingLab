@@ -3214,9 +3214,11 @@ diffraction::ProcessRequest ControlSession::make_process_request(
             std::memcpy(&u, &v, sizeof(u));
             return u;
         };
+        const util::ScopedStage block_probe(util::Stage::MaskBlock);
         std::string key;
         key.reserve(256);
         {
+            const util::ScopedStage key_probe(util::Stage::MaskKey);
             std::ostringstream ks;
             ks << image.metadata.width << ':' << image.metadata.height << ':'
                << bits(det.pixel_size_x_mm) << ':' << bits(det.pixel_size_y_mm)
@@ -5196,7 +5198,9 @@ ControlGoResult ControlSession::go(
         row("hdf5 locked", held, true);
         row("decode", dec, true);
         row("request", req, false);
-        row("trusted mask build", sec(Stage::TrustedMask), true);
+        row("mask block (all)", sec(Stage::MaskBlock), true);
+        row("  cache key", sec(Stage::MaskKey), true);
+        row("  mask rebuild", sec(Stage::TrustedMask), true);
         row("integrate", itg, false);
         std::cout << "  --\n";
         std::cout << "  parallel total          " << std::fixed

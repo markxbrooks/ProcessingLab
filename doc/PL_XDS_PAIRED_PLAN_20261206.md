@@ -1038,8 +1038,61 @@ band around each threshold where the exact form still runs.
 bar at 1.3-1.6 sigma for a change with far better odds of mattering. Noted
 here so the next person does not re-derive the inversion.
 
-### 16.5 Still open
+### 16.5 The other 14.2%, attributed: it is lock blocking, not work
 
-`request` is 16.3% of parallel CPU and the mask build is 2.1% of it. What
-the other 14.2% is has not been attributed. That is the open question, and
-section 15's probes are the tool for it -- not another subtree parse.
+Section 16.5 previously recorded the unattributed 14.2% of `request` as the
+open question. Two more probes close it.
+
+`Stage::MaskBlock` brackets the whole cached-mask section -- cache hits
+included, not just the rebuild branch that `Stage::TrustedMask` covers --
+and `Stage::MaskKey` brackets the `ostringstream` that builds the cache key.
+300 frames, shipped config, 10 threads:
+
+```
+    request                    46.80    16.1%
+      mask block (all)         47.49    16.3%
+        cache key               0.01     0.0%
+        mask rebuild            6.16     2.1%
+    integrate                 205.35    70.5%
+  parallel total              291.27
+  collect (serial)              4.51
+  wall                         41.70
+  parallel speedup              6.99x over 10 thread(s)
+```
+
+`request` is *almost entirely* the mask block: 47.49 s against request's own
+46.80 s, the small excess being probe overhead and the nesting of the two
+counters. Within it the cache key is free (0.01 s) and the rebuild is 6.16 s.
+The remaining ~41 s is nine threads blocked on `trusted_cache_mu_` while one
+thread rebuilds the mask at each geometry change.
+
+So the sampling profiler's `__psynch_mutexwait` finding in 16.1 was real
+after all. What 16.2 disproved was the *cause* I assigned to it: the 18 MB
+mask copy. The waits are the cache mutex, not the allocator. Having the lock
+right and the cause wrong is why removing the copy bought nothing.
+
+### 16.6 This qualifies section 15's percentages
+
+A column in the STAGETIME report can be large without being work. "Parallel
+total" sums per-thread wall clock, so a thread blocked on a mutex bills the
+same as a thread computing. Of `request`'s 16.1%, real work is ~2.1% and the
+rest is blocking.
+
+The wall cost is correspondingly small. One rebuild is ~64 ms and happens
+once per POSTREFINE chunk, so over a 2400-frame sweep at chunk 25 the serial
+mask section costs ~6 s of a ~1243 s PROCESS, about 2%. Nine threads idling
+through it is visible in CPU accounting and nearly invisible in wall time.
+
+The fix is cheap if it is ever wanted: geometry is frozen for the duration
+of a chunk, which is exactly why `chunk_size` is pinned to the POSTREFINE
+period (section 14.1). The mask could therefore be built once in the serial
+section before the parallel region opens, and the threads would never
+contend for it at all. Not done here: 2% of wall, against the 2-sigma bar
+that GAPFIT failed at 1.3-1.6 sigma.
+
+### 16.7 Still open
+
+`integrate` is 70.5% of parallel CPU and has never been bisected. Both
+accepted performance wins so far (12.2 trusted-mask cache, 12.3 matrix
+hoist) came out of `request` and the prediction loops; `integrate` is now
+the only large column with no internal attribution.
