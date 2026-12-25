@@ -3257,7 +3257,7 @@ diffraction::ProcessRequest ControlSession::make_process_request(
                 defpix_mask_ && defpix_width_ == image.metadata.width &&
                 defpix_mask_->size() == trusted->size();
         }
-        measurement.trusted_mask = *trusted;
+        measurement.trusted_mask = trusted;
         measurement.trusted_width = image.metadata.width;
         // DEFPIX: its rejected pixels are neither background nor peak.
         if (state_.aperture_correction && state_.aperture &&

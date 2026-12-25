@@ -1172,7 +1172,9 @@ std::vector<MeasObservation> MeasIntegrator::integrate(
         }
 
         const std::vector<std::uint8_t>* tmask =
-            box.trusted_mask.empty() ? nullptr : &box.trusted_mask;
+            (!box.trusted_mask || box.trusted_mask->empty())
+                ? nullptr
+                : box.trusted_mask.get();
         const int tw = box.trusted_width;
         BackgroundPlane bg;
         if (box.use_bg_plane) {

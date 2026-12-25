@@ -934,3 +934,74 @@ serial tail compound.
 Reporting only. Probes are per-frame, not per-pixel, and compile to one
 relaxed atomic load when the keyword is off. Verified byte-identical with
 STAGETIME on and off (`98c7ffda...`), bad arguments rejected, ctest 92/92.
+
+## 16. Profiling `request`: a memory win, and a misread profile
+
+Section 15.3 named `make_process_request` (18.4% of parallel CPU) as the
+next target. Sampling its subtree pointed somewhere that turned out to be
+wrong, and the useful result came from the surrounding reading rather than
+from the profile itself.
+
+### 16.1 What the profile said
+
+A 30 s sample of a 900-frame run, attributed to the `make_process_request`
+subtree (59 top-level nodes, 19532 inclusive samples):
+
+| leaf | samples | % of request |
+|------|---------|--------------|
+| `__psynch_mutexwait` | 16265 | 83.3% |
+| `_platform_memmove` | 1272 | 6.5% |
+| `atan2` | 762 | 3.9% |
+| `hypot` | 505 | 2.6% |
+| `build_trusted_mask` | 196 | 1.0% |
+
+The reading was that the 18.1 MB `measurement.trusted_mask = *trusted` copy
+at the end of the cached-mask block was driving allocator lock contention.
+
+### 16.2 What the A/B said
+
+Sharing the mask by `shared_ptr` instead of copying it, four interleaved
+pairs on frames 1600-1699 with two prebuilt binaries:
+
+```
+copy   19.79  19.01  19.11  19.09   mean 19.25
+share  20.09  18.87  19.21  18.45   mean 19.16
+paired delta 0.09 s (0.5%), faster in 3/4
+```
+
+**No speedup.** Whatever those mutex waits are, the mask copy was not their
+cause -- so the 83% attribution should not be trusted. The likely fault is
+the attribution itself: `sample`'s call graph marks depth with a `+ ! : |`
+prefix whose width is not a reliable depth measure, so leaves can be
+assigned to the wrong subtree. Treat subtree percentages from that parse as
+indicative only; the per-stage totals in section 15 come from explicit
+probes and do not share the weakness.
+
+### 16.3 What it did buy
+
+Peak RSS over the same 100-frame run:
+
+| | peak RSS |
+|---|---|
+| copy | 2650 MB |
+| share | **2276 MB** |
+
+**-374 MB, -14%.** The settings member was held by value while every
+consumer reads it through a `const std::vector<std::uint8_t>*`, so each
+frame on each of 10 threads allocated, filled and freed an 18.1 MB buffer
+that nothing mutates. `defpix_mask` in the same struct was already a
+`shared_ptr<const ...>`; this makes `trusted_mask` match.
+
+Worth recording: after section 14 showed bounded batches save nothing, this
+is the only change so far that has actually reduced PROCESS peak memory.
+
+Byte-identical (`9e8a1a26...` on 100 frames, `98c7ffda...` on the 12-frame
+default), ctest 92/92.
+
+### 16.4 Still open
+
+`atan2` + `hypot` at 6.5% of the request subtree are real work, not waits,
+and `build_trusted_mask` is the only caller of those in this path -- but it
+shows just 1.0%, so the transcendentals are being reached from somewhere
+else in `request` that the cache of section 12.2 does not cover. That is the
+remaining thread, and it needs a probe rather than another subtree parse.

@@ -428,7 +428,9 @@ std::vector<ProfileObservation> StandardProfileFitter::fit(
         }
     }
     const auto* tmask =
-        settings.box.trusted_mask.empty() ? nullptr : &settings.box.trusted_mask;
+        (!settings.box.trusted_mask || settings.box.trusted_mask->empty())
+            ? nullptr
+            : settings.box.trusted_mask.get();
     // The fit's valid-pixel test has to match the predicate MeasIntegrator
     // counts in ``n_masked`` -- DEFPIX-untrusted *and* raw < 0 -- not just
     // raw < 0. A DEFPIX-untrusted pixel can hold a perfectly ordinary

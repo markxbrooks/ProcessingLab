@@ -179,8 +179,18 @@ struct MeasurementBoxSettings {
     int centroid_half_px{3};
     /// Cap on COM shift from prediction (px).
     double centroid_max_shift_px{2.0};
-    /// Optional INIT/DEFPIX-lite trusted mask (row-major, 1=ok). Empty = all.
-    std::vector<std::uint8_t> trusted_mask{};
+    /// Optional INIT/DEFPIX-lite trusted mask (row-major, 1=ok). Null = all.
+    ///
+    /// Shared, not owned: the mask is one buffer per (panel, geometry,
+    /// resolution, DEFPIX) combination and every frame in a chunk wants the
+    /// same one. Holding it by value copied 18.1 MB per frame per thread on
+    /// an Eiger 16M, for a buffer no consumer mutates -- every one of them
+    /// reads it through a `const std::vector<std::uint8_t>*`.
+    ///
+    /// This is a memory fix, not a speed fix: it cut peak RSS 2650 -> 2276
+    /// MB (-14%) on a 100-frame run, while an interleaved A/B put the wall
+    /// time within 0.5%, inside noise.
+    std::shared_ptr<const std::vector<std::uint8_t>> trusted_mask{};
     int trusted_width{0};
     /// DEFPIX mask (row-major, 1 = ok, ``trusted_width`` wide). Masked peak
     /// pixels are skipped; the spot is omitted only when no valid peak

@@ -22,11 +22,12 @@ bool voxel_trusted(
     int dc,
     int dr
 ) {
-    if (settings.box.trusted_mask.empty() || settings.box.trusted_width <= 0) {
+    if (!settings.box.trusted_mask || settings.box.trusted_mask->empty() ||
+        settings.box.trusted_width <= 0) {
         return true;
     }
     return is_trusted(
-        settings.box.trusted_mask,
+        *settings.box.trusted_mask,
         settings.box.trusted_width,
         box.col0 + dc,
         box.row0 + dr
