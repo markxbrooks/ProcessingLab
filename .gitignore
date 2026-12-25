@@ -46,4 +46,6 @@ configure
 depcomp
 install-sh
 missing
-texinfo.tex__pycache__/
+texinfo.tex
+__pycache__/
+/bin/ProcessingLab
