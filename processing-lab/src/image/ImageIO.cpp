@@ -1,5 +1,7 @@
 #include "mosflm/image/ImageIO.hpp"
 
+#include "mosflm/util/StageAccount.hpp"
+
 #include <cctype>
 #include <stdexcept>
 #include <string>
@@ -25,6 +27,11 @@ DiffractionImage read_diffraction_image(
     const std::filesystem::path& path,
     int frame
 ) {
+    // Timed here, not at the call site: FINDSPOTS and the pre-passes read
+    // frames outside the integration loop, and the lock/decode counters
+    // below see those reads either way. Bracketing every read keeps the
+    // inclusive total consistent with its parts.
+    const util::ScopedStage probe(util::Stage::Read);
     const std::string ext = lower_ext(path);
     if (ext == ".cbf") {
         return CbfImageReader{}.read(path);

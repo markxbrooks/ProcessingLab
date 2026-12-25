@@ -25,6 +25,7 @@
 #include "mosflm/refinement/PositionalRefinement.hpp"
 #include "mosflm/refinement/PostRefinement.hpp"
 #include "mosflm/util/FailureGate.hpp"
+#include "mosflm/util/StageAccount.hpp"
 #include "mosflm/util/OpenMP.hpp"
 
 #include <algorithm>
@@ -34,6 +35,7 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <chrono>
 #include <iomanip>
 #include <exception>
 #include <iostream>
@@ -1229,6 +1231,33 @@ void ControlSession::apply_keyword(
             throw std::invalid_argument("CONTROL DIVBOX needs ON or OFF");
         }
         state_.divbox_gradient = true;
+        return;
+    }
+
+    if (key == "STAGETIME") {
+        // Per-stage wall accounting for PROCESS, summed over threads, and
+        // reported once the run ends. Measures where the time goes --
+        // HDF5 lock contention, HDF5 itself, decode, prediction setup,
+        // integration, or the serial consumer -- which a sampling profiler
+        // separates only indirectly, because a thread blocked on a mutex
+        // and a thread blocked at an OpenMP barrier both read as a wait.
+        //
+        // Reporting only; OFF (default) costs one relaxed load per probe.
+        if (args.empty()) {
+            throw std::invalid_argument("CONTROL STAGETIME needs ON or OFF");
+        }
+        const std::string u = upper(args[0]);
+        if (u == "OFF" || u == "NO" || u == "FALSE" || u == "0") {
+            state_.stage_timing = false;
+            util::StageAccount::set_enabled(false);
+            return;
+        }
+        if (u != "ON" && u != "YES" && u != "TRUE" && u != "1") {
+            throw std::invalid_argument("CONTROL STAGETIME needs ON or OFF");
+        }
+        state_.stage_timing = true;
+        util::StageAccount::reset();
+        util::StageAccount::set_enabled(true);
         return;
     }
 
@@ -3460,6 +3489,7 @@ ControlGoResult ControlSession::go(
     const std::optional<std::filesystem::path>& image_override
 ) {
     ControlGoResult out;
+    const auto stage_wall_t0 = std::chrono::steady_clock::now();
     if (matrix_needed_ > 0) {
         throw std::runtime_error("CONTROL: incomplete MATRIX before GO");
     }
@@ -4193,11 +4223,17 @@ ControlGoResult ControlSession::go(
             try {
                 const auto img_path =
                     resolve_image_path(image_override, frame);
+                // Frame `first` is reused from the pre-read, so it is not
+                // timed: counting a cache hit as a read would flatter the
+                // read column by one frame per chunk.
                 const auto image =
                     (frame == first)
                         ? image0
                         : image::read_diffraction_image(img_path, frame);
-                auto req = make_process_request(image, frame);
+                auto req = [&] {
+                    const util::ScopedStage probe(util::Stage::Request);
+                    return make_process_request(image, frame);
+                }();
                 req.profile.prior = profile_prior;
                 if (capture_shoebox && shoebox_collector) {
                     req.profile.shoebox_collector = shoebox_collector.get();
@@ -4205,7 +4241,10 @@ ControlGoResult ControlSession::go(
                 }
                 outc.crystal = req.crystal;
                 diffraction::ProcessPipeline local_pipe;
-                auto one = local_pipe.run(req);
+                auto one = [&] {
+                    const util::ScopedStage probe(util::Stage::Integrate);
+                    return local_pipe.run(req);
+                }();
                 outc.stats =
                     make_process_image_stats(one, chunk_sigmab, chunk_sigmar);
                 outc.result = std::move(one);
@@ -4576,6 +4615,10 @@ ControlGoResult ControlSession::go(
         }
 
         // Serial: logging, append, postrefine, AUTOSIGMA (frame order).
+        // Timed as one region: everything here runs on one thread, so the
+        // sum IS the wall time it costs, and it is the part NPROC cannot
+        // shrink.
+        const util::ScopedStage collect_probe(util::Stage::Collect);
         for (int frame = chunk0; frame <= chunk1; ++frame) {
             if (!batch_header_printed ||
                 (frame - batch_first) >= k_log_batch) {
@@ -5114,6 +5157,60 @@ ControlGoResult ControlSession::go(
             std::cerr << " *** WARNING **   GXPARM write failed: " << ex.what()
                       << '\n';
         }
+    }
+
+    if (state_.stage_timing) {
+        using util::Stage;
+        using util::StageAccount;
+        const double wall = std::chrono::duration<double>(
+                                std::chrono::steady_clock::now() -
+                                stage_wall_t0
+                            ).count();
+        const auto sec = [](Stage st) {
+            return static_cast<double>(StageAccount::get(st)) * 1e-9;
+        };
+        const double read = sec(Stage::Read);
+        const double wait = sec(Stage::HdfLockWait);
+        const double held = sec(Stage::HdfLocked);
+        const double dec = sec(Stage::Decode);
+        const double req = sec(Stage::Request);
+        const double itg = sec(Stage::Integrate);
+        const double col = sec(Stage::Collect);
+        // Read is inclusive of wait+held+decode, so the parallel total
+        // counts it once and leaves the three as its breakdown.
+        const double par = read + req + itg;
+        const double denom = par > 0.0 ? par : 1.0;
+        const auto row = [&](const char* name, double v, bool part) {
+            std::cout << "  " << (part ? "    " : "  ") << std::left
+                      << std::setw(part ? 18 : 22) << name << std::right
+                      << std::fixed << std::setprecision(2) << std::setw(10)
+                      << v << std::setw(8) << std::setprecision(1)
+                      << (100.0 * v / denom) << "%\n";
+        };
+        std::cout << "STAGETIME  (thread-summed CPU seconds; Read is"
+                  << " inclusive of its three parts)\n";
+        std::cout << "  stage                      seconds       %\n";
+        row("read", read, false);
+        row("hdf5 lock wait", wait, true);
+        row("hdf5 locked", held, true);
+        row("decode", dec, true);
+        row("request", req, false);
+        row("integrate", itg, false);
+        std::cout << "  --\n";
+        std::cout << "  parallel total          " << std::fixed
+                  << std::setprecision(2) << std::setw(10) << par << "\n";
+        std::cout << "  collect (serial)        " << std::setw(10) << col
+                  << "\n";
+        std::cout << "  wall                    " << std::setw(10) << wall
+                  << "\n";
+        if (wall > 0.0) {
+            std::cout << std::setprecision(2)
+                      << "  parallel speedup        " << std::setw(10)
+                      << (par / wall) << "x over "
+                      << std::max(1, state_.nproc) << " thread(s)"
+                      << "\n";
+        }
+        std::cout << "STAGETIME_END\n";
     }
 
     out.ran_process = true;

@@ -274,6 +274,10 @@ struct ControlState {
     /// clipped slice to be kept and measured by the profile column alone.
     /// 1.0 (default) is the historical MOSFLM-strict cull.
     double min_valid_peak_frac{1.0};
+    /// STAGETIME: report where PROCESS wall time goes, per stage, summed
+    /// over threads. Reporting only -- it never changes a measurement.
+    bool stage_timing{false};
+
     /// DIVBOX: fill unsampled tiles of the regional half-box map along the
     /// beam-divergence gradient instead of copying the nearest measured tile
     /// flat. Default off; the flat copy is the historical behaviour.

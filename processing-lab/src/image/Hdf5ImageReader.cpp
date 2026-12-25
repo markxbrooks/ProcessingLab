@@ -49,6 +49,8 @@ int Hdf5ImageReader::num_images(const std::filesystem::path& path) const {
 #include <cstring>
 #include <map>
 #include <memory>
+#include "mosflm/util/StageAccount.hpp"
+
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -1037,7 +1039,16 @@ DiffractionImage Hdf5ImageReader::read(
     std::shared_ptr<const PixelMask> mask;
     unsigned int error_val = 0;
     {
-        const std::lock_guard<std::mutex> lock(hdf5_mutex());
+        // Two probes, not one: time spent BLOCKED on the mutex is the cost
+        // of serialising ten threads, while time spent holding it is the
+        // cost of HDF5 itself. Only the first is recoverable by a
+        // thread-safe build or per-worker handles.
+        std::unique_lock<std::mutex> lock(hdf5_mutex(), std::defer_lock);
+        {
+            const util::ScopedStage wait_probe(util::Stage::HdfLockWait);
+            lock.lock();
+        }
+        const util::ScopedStage held_probe(util::Stage::HdfLocked);
         const hid_t hdf = open_file(path);
         DataLayout layout;
         try {
@@ -1083,7 +1094,10 @@ DiffractionImage Hdf5ImageReader::read(
             throw;
         }
     }
-    finish_pixels(raw, error_val, mask.get(), out.pixels);
+    {
+        const util::ScopedStage decode_probe(util::Stage::Decode);
+        finish_pixels(raw, error_val, mask.get(), out.pixels);
+    }
     return out;
 }
 

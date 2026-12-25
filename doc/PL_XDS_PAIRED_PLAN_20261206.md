@@ -863,3 +863,74 @@ of 16 GB physical, nowhere near failing.
 Unaddressed: cancellation on failure (review item 4). A frame error is
 recorded and the rest of the chunk still runs before the serial consumer
 throws.
+
+## 15. STAGETIME: the HDF5 mutex is not the bottleneck
+
+Review item 3 asked for per-stage timings and a scaling report, on the
+premise (review's own section 2) that "the HDF5 reader protects its HDF5
+calls with one process-wide mutex ... that makes HDF5 I/O a likely limit on
+`NPROC` scaling".
+
+Section 12.1 answered the scaling half with an `NPROC` sweep, and section
+12.4 rejected the handle cache on an A/B. Neither said where the time
+actually goes. A sampling profiler cannot settle it either: a thread blocked
+on a mutex and a thread blocked at an OpenMP barrier both read as a wait.
+
+`CONTROL STAGETIME ON` (bare keyword, default OFF) accounts PROCESS wall
+time by stage, summed over threads. `Read` is inclusive; lock wait, locked
+and decode are its parts.
+
+### 15.1 The measurement
+
+300 frames, shipped config, 10 threads:
+
+```
+  stage                      seconds       %
+    read                       37.83    14.2%
+      hdf5 lock wait          3.06     1.1%
+      hdf5 locked             2.31     0.9%
+      decode                 32.44    12.2%
+    request                    49.01    18.4%
+    integrate                 179.99    67.5%
+  --
+  parallel total              266.82
+  collect (serial)              4.42
+  wall                         38.87
+  parallel speedup              6.86x over 10 thread(s)
+```
+
+**The mutex region is 2.0% of parallel CPU** -- 1.1% blocked acquiring it,
+0.9% holding it. Removing the lock entirely, by a thread-safe HDF5 build or
+per-worker handles, cannot buy more than the 1.1% spent waiting. That is an
+independent confirmation of 12.4, where the handle cache measured +3.8% at
+t = 1.34 and was rejected: both say the same thing by different routes.
+
+What "reading" actually costs is **decode, 12.2%**, and decode already runs
+outside the lock, in parallel.
+
+### 15.2 The real serial constraint
+
+`collect (serial)` is 4.42 s against 38.87 s wall -- **11.4% of wall time on
+one thread**. By Amdahl that caps speedup near 8.8x however many threads are
+added, which brackets the measured 6.86x with barrier idling making up the
+rest. The serial consumer, not HDF5, is what bounds `NPROC` scaling.
+
+This also reframes 12.1's observation that efficiency collapses at 6 threads
+(the performance-core count on this machine): E-core stragglers and a fixed
+serial tail compound.
+
+### 15.3 What this says to do next
+
+- **Do not pursue review item 2** (prefetch pipelining, thread-safe HDF5,
+  per-worker handles). The entire addressable cost is 1.1%.
+- `request` at 18.4% is larger than expected for prediction setup and has
+  never been profiled at leaf level. It is the second-largest column and the
+  obvious next target after `integrate`.
+- `integrate` at 67.5% is where the time is, as it should be. The two
+  accepted wins in section 12 came from there and from `request`.
+
+### 15.4 Containment
+
+Reporting only. Probes are per-frame, not per-pixel, and compile to one
+relaxed atomic load when the keyword is off. Verified byte-identical with
+STAGETIME on and off (`98c7ffda...`), bad arguments rejected, ctest 92/92.
