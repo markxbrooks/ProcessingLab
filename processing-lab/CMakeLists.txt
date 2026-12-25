@@ -554,6 +554,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_detector_inverse PRIVATE processinglab_geometry)
     add_test(NAME detector_inverse COMMAND test_detector_inverse)
 
+    add_executable(test_failure_gate
+        tests/unit/test_failure_gate.cpp
+    )
+    target_link_libraries(test_failure_gate PRIVATE processinglab_geometry)
+    add_test(NAME failure_gate COMMAND test_failure_gate)
+
     add_executable(test_positional_refinement
         tests/unit/test_positional_refinement.cpp
     )

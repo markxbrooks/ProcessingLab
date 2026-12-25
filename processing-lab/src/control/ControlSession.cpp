@@ -24,6 +24,7 @@
 #include "mosflm/indexing/SpotToRlp.hpp"
 #include "mosflm/refinement/PositionalRefinement.hpp"
 #include "mosflm/refinement/PostRefinement.hpp"
+#include "mosflm/util/FailureGate.hpp"
 #include "mosflm/util/OpenMP.hpp"
 
 #include <algorithm>
@@ -4160,11 +4161,19 @@ ControlGoResult ControlSession::go(
     // (state_ must not mutate inside the OpenMP region).
     const auto integrate_frames = [&](int chunk0, int chunk1, double chunk_sigmab,
                                       double chunk_sigmar,
-                                      bool capture_shoebox = false) {
+                                      bool capture_shoebox = false,
+                                      bool cancel_on_error = false) {
         const int n_chunk = chunk1 - chunk0 + 1;
         std::vector<FrameOutcome> outcomes(
             static_cast<std::size_t>(n_chunk)
         );
+        // Lowest frame number that has thrown, for callers whose consumer
+        // aborts the run on the first bad frame (PROCESS, REINTEGRATE).
+        // Frames ABOVE it are skipped; frames below still run, so the
+        // consumer reaches the real failure first and reports its message
+        // unchanged. The probe and pre-passes tolerate bad frames with
+        // `continue` and must not cancel: they pass cancel_on_error=false.
+        util::FailureGate gate;
 #if defined(PROCESSINGLAB_HAS_OPENMP) && PROCESSINGLAB_HAS_OPENMP
 #pragma omp parallel for num_threads(nproc) schedule(dynamic, 1) \
     if (nproc > 1 && n_chunk > 1)
@@ -4173,6 +4182,14 @@ ControlGoResult ControlSession::go(
             const std::size_t i =
                 static_cast<std::size_t>(frame - chunk0);
             FrameOutcome& outc = outcomes[i];
+            if (cancel_on_error && gate.cancelled(frame)) {
+                outc.ok = false;
+                outc.error = "cancelled: an earlier frame failed";
+                outc.stats.ier = -1;
+                outc.stats.sigmab = chunk_sigmab;
+                outc.stats.sigmar = chunk_sigmar;
+                continue;
+            }
             try {
                 const auto img_path =
                     resolve_image_path(image_override, frame);
@@ -4199,6 +4216,7 @@ ControlGoResult ControlSession::go(
                 outc.stats.ier = -1;
                 outc.stats.sigmab = chunk_sigmab;
                 outc.stats.sigmar = chunk_sigmar;
+                gate.record_failure(frame);
             }
         }
         return outcomes;
@@ -4546,8 +4564,10 @@ ControlGoResult ControlSession::go(
         const bool capture_shoebox =
             static_cast<bool>(shoebox_collector) &&
             (!state_.profile_holdout || holdout_eval);
-        auto outcomes =
-            integrate_frames(chunk0, chunk1, sigmab, sigmar, capture_shoebox);
+        auto outcomes = integrate_frames(
+            chunk0, chunk1, sigmab, sigmar, capture_shoebox,
+            /*cancel_on_error=*/true
+        );
         if (!holdout_eval) {
             pool_profiles(outcomes);
         }
@@ -4781,7 +4801,8 @@ ControlGoResult ControlSession::go(
                     static_cast<bool>(shoebox_collector) &&
                     (!state_.profile_holdout || holdout_eval);
                 auto outcomes = integrate_frames(
-                    chunk0, chunk1, sigmab, sigmar, capture_shoebox
+                    chunk0, chunk1, sigmab, sigmar, capture_shoebox,
+                    /*cancel_on_error=*/true
                 );
                 if (!holdout_eval) {
                     pool_profiles(outcomes);
