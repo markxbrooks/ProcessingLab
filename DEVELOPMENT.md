@@ -77,7 +77,24 @@ make fortran-oracle                  # → bin/ipmosflm
 # or, configured against a CCP4 tree:
 ./configure --with-ccp4-prefix=/Applications/ccp4-9
 make -C mosflm MOSFLM_FORTRAN_ORACLE=1 ipmosflm
+cp bin/ipmosflm bin/ipmosflm.oracle  # the pinned copy the tests look for
 ```
+
+`bin/` is not in git. `bin/ipmosflm.oracle` is just a known-good
+`make fortran-oracle` build kept under a second name so rebuilding
+`ipmosflm` does not disturb it; `cbf_process_compare` and
+`smv_process_compare` look for it there and **soft-skip with exit 0** when it
+is absent, so a clone without it loses those two differential comparisons
+silently rather than failing. It was tracked until 2026-12-25, which was not
+much use to anyone: the committed copy was an arm64 macOS binary, so the
+Linux checkout could not run it, and both tests need files that are not in
+the repo in any case — CCP4's `examples/data/insulin_1_001.img` for the SMV
+comparison and an external CBF for the other. The last committed build is
+still recoverable with
+`git cat-file blob 2462bc5 > bin/ipmosflm.oracle && chmod +x bin/ipmosflm.oracle`.
+
+`ipmosflm_perf` is unaffected: it benchmarks against CCP4's own
+`bin/ipmosflm`, not this copy.
 
 To compare the wall time of `ProcessingLab` and `ipmosflm` on a
 known-indexed PROCESS (CCP4's `ipmosflm` by default):
