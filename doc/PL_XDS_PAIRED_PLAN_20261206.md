@@ -1814,13 +1814,97 @@ In order of measured size:
   1. DONE: geometry pre-refinement reaches the 3D path, -0.2447 Rfree
      (19.4). Box sizing and the regional map contribute nothing.
   2. DONE, neutral: per-peak_half profile grouping (19.4b).
-  3. Whatever still separates 0.2483 from the 2D path's 0.2093. Box size,
-     the regional map and neighbour overlap are all excluded by measurement;
-     19.5 item 2 (the learner's zero-clip and peak normalisation) is the
-     strongest remaining candidate and is unmeasured.
-  4. A non-planar background near the beam centre (19.2, last paragraph).
-  5. Geometry refinement for the 3D path is now inherited from the 2D
+  3. DONE, -0.0066: the batch-header phi range, which had left every 3D
+     merge unscaled (19.7).
+  4. Whatever still separates 0.2422 from the 2D path's 0.2093. Box size,
+     the regional map, neighbour overlap and the learner's zero-clip and
+     peak normalisation (19.5a) are all excluded by measurement. The outer
+     shell is where the arms differ most, so resolution-dependent profiles
+     are the strongest untried candidate.
+  5. A non-planar background near the beam centre (19.2, last paragraph).
+  6. Geometry refinement for the 3D path is now inherited from the 2D
      branch's postrefinement. It has never been tuned for 3D.
 
 PROFILE 3D is now usable. Any comparison of it with the 2D path must still
 force the space group (19.1).
+
+### 19.7 The 3D arm was never scaled: a missing batch-header phi range
+
+A review proposed closing the 2D/3D gap with a hybrid -- learn the shape in
+3D, but keep 2D's per-frame partial observations, on the premise that "3D
+integrates a whole shoebox per HKL, while 2D integrates slices frame by
+frame". The premise does not hold, and checking it found the actual cause
+of the gap.
+
+**Both arms already emit one row per reflection.** `rocking_model` defaults
+true (ControlSession.hpp:170) and in that mode the 2D path runs
+`sum_partial_slices` over its per-frame slices, collapsing them to one row
+(ControlSession.cpp:4982-4991). The merge logs agree: both arms report
+`Partials 0.00 0.00` in the SD-correction line, and aimless labels each
+`Run 1 OnlyFulls`. There is no observation granularity in the 2D arm for a
+hybrid to recover. Observation counts are comparable and in fact favour 3D
+(49,298 obs / 22,734 refl vs 45,008 / 21,940).
+
+**What the parity check found instead.** Step 1 of the review asked whether
+aimless selected comparable intensity combinations in both arms. It did
+not, and the reason is not the intensity columns:
+
+        ERROR in ScaleModel: run 1 has insufficient information
+                             for smooth scaling
+        No scaling done, insufficient information in file
+
+The 3D arm was merged **completely unscaled** -- all scales 1.0, SD
+corrections left at their defaults (SdFac 1.00, SdAdd 0.0200, ISa 50.0),
+and the Imid optimisation skipped because it runs after scaling. The 2D arm
+scaled normally (SdFac 0.85, SdAdd 0.0706, ISa 16.6) with only a lesser
+secondary-beam warning. Every 2D-vs-3D number in 19.1-19.6 therefore
+compared scaled 2D data against unscaled 3D data.
+
+**Root cause.** Dumping the batch headers:
+
+        2D  batch 1:  Start & stop Phi  0.000  0.150   Range 0.150
+        3D  batch 1:  Start & stop Phi  0.000  0.000   Range 0.000
+
+Every 3D batch header carried a zero rotation range, so aimless could not
+place a batch in rotation and refused to fit a smooth scaling model.
+`MtzAdapter::write_mosflm` fills PHISTT/PHIEND/PHIRANGE from a `BatchScan`
+list (MtzAdapter.cpp:111-119), and that list is populated in exactly one
+place -- `append_process_result` (ControlSession.cpp:2086), which only the
+2D path calls (4823, 4968). `run_process_profile_3d` builds its rows
+directly and returns before that code, so `batch_scans` was always empty
+and the `find_if` never matched.
+
+**Fix.** One `push_back` per frame in the 3D runner, from the per-frame
+`req.scan` the loop already has. Verified: headers now read 0.000-0.150,
+0.150-0.300, ... matching 2D exactly; "No scaling done" is gone, leaving
+only the same secondary-beam warning the 2D arm gets; SD corrections are
+fitted (SdFac 1.13, SdB 0.37, SdAdd 0.0473, ISa 18.7); and the Imid
+optimisation now runs. `batch_scans` reaches nothing but the batch-header
+writer and `last_integrated_scans`, which is passed only to the same
+writer, so no reflection value can change.
+
+**Measured.** Same conditions as the 19.4 attribution series -- 100 frames,
+1.50 A, forced P41212, four shared free sets -- and the 2D arm reproduces to
+four decimals (0.2093, R-meas 0.138/0.866), so the 3D delta is attributable:
+
+    arm                             Rfree    free/s101/s202/s303
+    PL 2D                           0.2093   0.2065 0.2061 0.2127 0.2118
+    3D unscaled (19.4b, was)        0.2488   0.2393 0.2475 0.2551 0.2532
+    3D scaled (this fix)            0.2422   0.2361 0.2378 0.2501 0.2448
+
+**-0.0066, better in 4/4 sets.** Real, and much smaller than the defect's
+severity suggests: unscaled merging costs less here than one might expect
+because the sweep is 100 frames of a well-behaved crystal with little decay
+to correct. The gap to the 2D path narrows from 0.0395 to **0.0329** and
+does not close. Scaling accounts for about a sixth of it; the rest is
+genuine and still unexplained. The outer shell remains the weak point --
+I/sigma 0.50 vs the 2D arm's 1.00, CC(1/2) 0.385 vs 0.535 -- which is where
+the review's suggestion of resolution-dependent 3D profiles would bite.
+
+**A second defect, in the comparison script.** `tools/h2h_profile3d.sh` ran
+pointless with `SETTING SYMMETRY-BASED` and no forced space group, against
+the discipline 19.1 states. The paired smoke run shows the cost: the 2D arm
+merged in P 41 21 2 and the 3D arm in P 4 2 2. The script now forces
+`CHOOSE SPACEGROUP P 41 21 2` by default, with `-g` to override and `-g ''`
+to restore the old behaviour for other data.
+
