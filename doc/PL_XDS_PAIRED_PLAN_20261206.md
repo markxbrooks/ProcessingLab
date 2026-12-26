@@ -1832,8 +1832,11 @@ In order of measured size:
      sigma in it, and the 3D arm reports I/sigma 3.90 vs 2D's 4.60 and
      R-pim 0.101 vs 0.083 on MORE observations, with Aimless fitting it
      ISa 18.7 vs 16.6. 19.11 tried the pre-LP variance floor and found it
-     inert -- kPostLpSigmaFloor (LpCorrection.hpp:41) is the binding one,
-     and it is SHARED by both paths, so testing it needs both arms.
+     inert -- kPostLpSigmaFloor (LpCorrection.hpp:41) is the binding one.
+     19.12 tested that across both arms: it is load-bearing, +0.0020 (2D)
+     and +0.0047 (3D) when removed, 4/4 worse in each. What remains is a
+     per-reflection 3D error model rather than a clamp inherited from the
+     slice-summing path.
   8. Geometry refinement for the 3D path is now inherited from the 2D
      branch's postrefinement. It has never been tuned for 3D.
 
@@ -2175,16 +2178,29 @@ multiplies sigma by `corr <= 0.77`, so anything the pre-LP floor lifted to
 column proves it: SIGIPR minimum is 1.000003, nothing below. Removing the
 pre-LP floor could not change one output byte.
 
-So the premise was wrong. The pre-LP asymmetry is real in the source and
-INERT, both paths ending at the same shared clamp, and the 32.1% was
-measured on the CSV's pre-LP value, which is not the data Aimless reads. At
-the floor that actually applies:
+So the premise was wrong in one respect: the pre-LP asymmetry is real in
+the source and INERT, both paths ending at the same shared clamp, and the
+32.1% was measured on the CSV's pre-LP value, which is not the data Aimless
+reads. That part stands, and byte-identical output proves it.
 
-    SIGIPR at the post-LP floor    3D  767 / 65456   1.2%
-                                   2D   10 / 60559   0.0%
+**CORRECTED (19.12).** This section originally continued "at the floor that
+actually applies it is 767 / 65456 (1.2%) for 3D against 10 / 60559 (0.0%)
+for 2D -- a real asymmetry, two orders of magnitude smaller than the one
+claimed, and far too small to carry 0.0329." **Both the number and the
+inference were wrong.** Counting values sitting near a floor in FLOORED
+output does not measure how often it binds: batch scaling multiplies sigma
+afterwards and displaces clamped values off the floor, so `SIGIPR < 1.001`
+counted something else. The right measurement is to disable the floor and
+count what moves:
 
-A real asymmetry, two orders of magnitude smaller than the one claimed, and
-far too small to carry 0.0329.
+    sigma raised by the post-LP floor    3D SIGIPR  34155 / 65456  52.2%
+                                         3D SIGI    14021 / 65456  21.4%
+                                         2D SIGIPR  14761 / 60577  24.4%
+                                         2D SIGI     4180 / 60577   6.9%
+
+The floor binds on HALF the 3D profile column against a quarter of the 2D
+one, and at the extreme it raises sigma 150x (minimum unfloored 0.0066).
+The asymmetry is large, not negligible. 19.12 measures it.
 
 **REVERTED**, being provably inert.
 
@@ -2201,5 +2217,63 @@ last.
 stand and nothing here probes them. The next test is `kPostLpSigmaFloor`
 itself, which is SHARED: changing it moves the 2D arm too, so it needs both
 arms re-measured rather than a 3D-only run, and the 2D arm stops being a
-fixed control for the duration.
+fixed control for the duration. Done in 19.12.
 
+
+### 19.12 The shared post-LP sigma floor: load-bearing in both arms
+
+19.11 left `kPostLpSigmaFloor = 1.0` (LpCorrection.hpp:41) as the binding
+floor and the next thing to test. It is SHARED -- Profile3d.cpp:732 and
+ProcessPipeline.cpp:1717 -- so both arms had to be re-measured and the 2D
+arm was not a fixed control for this one.
+
+**How often it binds, measured properly.** Disabling it and counting what
+moves (19.11's correction explains why the previous count was invalid):
+
+    sigma raised by the floor   3D SIGIPR  34155 / 65456  52.2%  min 0.0066
+                                3D SIGI    14021 / 65456  21.4%  min 0.0067
+                                2D SIGIPR  14761 / 60577  24.4%  min 0.00067
+                                2D SIGI     4180 / 60577   6.9%  min 0.023
+
+Half the 3D profile column, a quarter of the 2D one, with sigma inflated up
+to 150x at the extreme.
+
+**The mechanism, and why removing it looked principled.** LP is a
+deterministic multiplicative correction: `I -> I*corr` and
+`sigma -> sigma*corr` leave I/sigma INVARIANT, as they should. Flooring
+sigma after that multiply breaks the invariance -- it raises sigma without
+touching I -- so I/sigma is depressed exactly for the high-LP reflections
+near the rotation axis, where corr is smallest (LP reaches 152 on this
+data). The header's own comment says this is deliberate: "Applying the floor
+only before multiplying by 1/(L*P) lets near-beam spots undo it."
+
+**Measured: the floor earns its place, in both arms.**
+
+    arm              free    s101    s202    s303    Rfree    vs on
+    2D, floor on     0.2065  0.2061  0.2127  0.2118  0.2093     --
+    2D, floor off    0.2078  0.2091  0.2154  0.2130  0.2113   +0.0020  4/4
+    3D, floor on     0.2361  0.2378  0.2501  0.2448  0.2422     --
+    3D, floor off    0.2416  0.2395  0.2574  0.2491  0.2469   +0.0047  4/4
+
+Worse in every free set in both arms, and **2.4x worse in 3D than in 2D** --
+closely tracking how much more often it binds there (52.2% vs 24.4%, a
+factor of 2.1). The gap widens from 0.0329 to 0.0356.
+
+So breaking LP invariance is the lesser evil. Without the floor, a near-axis
+reflection gets sigma 0.0066 on an intensity of order 1, i.e. I/sigma of
+~150 on what is substantially noise, and refinement weights it accordingly.
+The raw-count floor is protecting against exactly that, and `test_c_api_lp`
+encodes the reasoning -- with the constant at 1e-6 its final CHECK fails,
+which is the test telling the truth about the experiment rather than a
+defect. RESTORED to 1.0; ctest back to 95/95 and both byte-identity gates
+hold.
+
+**What this says about sigma as a candidate.** The floor is not a defect to
+remove, but its asymmetric bite is now quantified: it is doing 2.4x more
+work in the 3D arm, because 3D sigmas are genuinely smaller before LP --
+one box per reflection rather than ~7 slices summed in quadrature. That is
+a real structural difference in how the two paths arrive at an error
+estimate, and it is NOT addressed by the floor; the floor only truncates its
+consequences. A per-reflection error model for the 3D path, rather than a
+clamp inherited from the slice-summing one, is the form the remaining sigma
+work should take. Untested.
