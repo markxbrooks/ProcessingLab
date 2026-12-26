@@ -68,6 +68,14 @@ struct Profile3dObservation {
     int npix_bg{};
     int nphi{};
     int profile_region{-1};
+    /// MOSFLM PKRATIO over the 3D peak voxels: sqrt(PEAKVAR / VARTOT), with
+    /// PEAKVAR = sum (od - (bg + I*P/sumP))^2 and VARTOT = |bg under the
+    /// peak| + |I_sum|. Same definition as the 2D fitter's ``profile_gof``
+    /// (StandardProfile.cpp:920), so the two paths' residuals compare
+    /// directly. 1 is a fit consistent with counting statistics.
+    double profile_gof{0.0};
+    /// Mean fitted background under the peak, per voxel.
+    double bg_mean{0.0};
     /// Tier that supplied the fitted shape: 0 the reflection's own NMASKS
     /// tile, 2 the global profile because that tile was short of learners.
     /// (1 was a ring-of-2theta tier, measured and rejected -- see 19.8.)

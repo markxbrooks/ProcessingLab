@@ -601,6 +601,43 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
         obs.pkratio =
             std::fabs(obs.summation_intensity - iprf) /
             std::max(std::fabs(iprf), 1.0);
+
+        // MOSFLM PKRATIO over the peak voxels, the 2D fitter's definition
+        // (StandardProfile.cpp:920) so the two paths compare directly: the
+        // per-voxel model is bg + I*P/sumP, and VARTOT is the Poisson
+        // expectation |bg under the peak| + |I|. Diagnostic only -- nothing
+        // downstream reads it, so no intensity depends on this block.
+        {
+            const double k_fit = iprf / pr_1;
+            double peakvar = 0.0;
+            for (int iphi = 0; iphi < nphi; ++iphi) {
+                const double dphi = static_cast<double>(iphi - cphi);
+                for (int dr = -peak_half; dr <= peak_half; ++dr) {
+                    for (int dc = -peak_half; dc <= peak_half; ++dc) {
+                        if (!box.is_valid(iphi, dr, dc) ||
+                            !voxel_trusted(settings, box, dc, dr)) {
+                            continue;
+                        }
+                        const std::size_t idx =
+                            peak_index(iphi, dr, dc, peak_half, nphi);
+                        const double b = pr.bg.at(
+                            static_cast<double>(dc), static_cast<double>(dr),
+                            dphi
+                        );
+                        const double delta =
+                            static_cast<double>(box.at(iphi, dr, dc)) -
+                            (b + k_fit * profile[idx]);
+                        peakvar += delta * delta;
+                    }
+                }
+            }
+            const double vartot = std::max(
+                1.0,
+                std::fabs(bg_under) + std::fabs(obs.summation_intensity)
+            );
+            obs.profile_gof = std::sqrt(peakvar / vartot);
+            obs.bg_mean = bg_mean;
+        }
         obs.profile_ok = true;
         if (settings.prefer_profile &&
             obs.pkratio <= settings.max_pkratio_for_profile) {

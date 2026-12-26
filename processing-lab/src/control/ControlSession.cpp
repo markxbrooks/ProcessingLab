@@ -37,6 +37,7 @@
 #include <functional>
 #include <chrono>
 #include <iomanip>
+#include <numbers>
 #include <exception>
 #include <iostream>
 #include <iterator>
@@ -2757,6 +2758,56 @@ void run_process_profile_3d(
         }
         std::cout << "  PROFILE 3D: shape from tile " << by_slot[0]
                   << ", global " << by_slot[2] << '\n';
+    }
+    // Per-reflection fit residuals, for localising where the 3D fit is
+    // worse than the 2D path's (19.10). The 2D path writes profile_fit.csv
+    // from acc.profile_observations, which this runner does not populate;
+    // this is the 3D counterpart, with gof on the same MOSFLM PKRATIO
+    // definition so the two are directly comparable. Diagnostic only.
+    {
+        const auto path = output_path(state, "profile3d_fit.csv");
+        std::ofstream ofs(path);
+        if (ofs) {
+            ofs << "h,k,l,x_mm,y_mm,two_theta_deg,d_A,phi_deg,phi_phase,"
+                   "peak_frame,peak_half,slot,I,SIGI,IPR,SIGIPR,"
+                   "profile_ok,gof,pkratio,bg_mean,npix_peak,npix_bg\n";
+            ofs << std::setprecision(6);
+            const double osc = s3.osc_deg > 0.0 ? s3.osc_deg : 0.15;
+            std::size_t n_rows = 0;
+            for (const auto& o : obs) {
+                if (!o.ok) {
+                    continue;
+                }
+                const double tth =
+                    tmpl.detector.two_theta_deg(o.x_mm, o.y_mm);
+                // d from Bragg; tth == 0 only at the beam centre, where no
+                // reflection is predicted, but guard it anyway.
+                const double sin_half =
+                    std::sin(0.5 * tth * std::numbers::pi / 180.0);
+                const double d_A =
+                    sin_half > 1e-12
+                        ? state.wavelength_A / (2.0 * sin_half)
+                        : 0.0;
+                // Where the maximum sits inside its frame: 0 at the leading
+                // edge, 0.5 mid-frame. A reflection peaking on a frame
+                // boundary is sampled differently from one peaking at a
+                // centre, which is the rocking-curve axis of 19.10.
+                const double frames = o.phi_calc_deg / osc;
+                const double phase = frames - std::floor(frames);
+                ofs << o.h << ',' << o.k << ',' << o.l << ',' << o.x_mm << ','
+                    << o.y_mm << ',' << tth << ',' << d_A << ','
+                    << o.phi_calc_deg << ',' << phase << ',' << o.peak_frame
+                    << ',' << o.nphi << ',' << o.profile_slot << ','
+                    << o.summation_intensity << ',' << o.summation_sigma
+                    << ',' << o.profile_intensity << ',' << o.profile_sigma
+                    << ',' << (o.profile_ok ? 1 : 0) << ',' << o.profile_gof
+                    << ',' << o.pkratio << ',' << o.bg_mean << ','
+                    << o.npix_peak << ',' << o.npix_bg << '\n';
+                ++n_rows;
+            }
+            std::cout << "  PROFILE 3D fit ledger: " << n_rows
+                      << " rows \u2192 \"" << path.string() << "\"\n";
+        }
     }
 }
 

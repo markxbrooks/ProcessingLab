@@ -1821,13 +1821,18 @@ In order of measured size:
      coarser the better (19.8).
   5. Whatever still separates 0.2422 from the 2D path's 0.2093. Box size,
      the regional map, neighbour overlap, the learner's zero-clip and peak
-     normalisation (19.5a) and now profile conditioning (19.8) are all
-     excluded by measurement. The remaining untried candidates are the
-     background model and geometry refinement tuned for 3D, below.
+     normalisation (19.5a), profile conditioning (19.8) and -- per 19.10 --
+     the profile SHAPE itself are all excluded by measurement: at matched
+     I/sigma the 3D fit residual equals the 2D path's. What remains is the
+     background model and sigma estimation, below.
   6. A non-planar background near the beam centre (19.2, last paragraph).
      The phi-slope term is measured and neutral (19.9); the curvature is
      not, and is the strongest remaining candidate.
-  7. Geometry refinement for the 3D path is now inherited from the 2D
+  7. Sigma estimation (19.10). gof does not use sigma, so a well-fitted
+     peak with a misestimated error is invisible to it. The 3D arm reports
+     I/sigma 3.90 vs 2D's 4.60 and R-pim 0.101 vs 0.083 on MORE
+     observations, and Aimless fits it ISa 18.7 vs 16.6. Untested.
+  8. Geometry refinement for the 3D path is now inherited from the 2D
      branch's postrefinement. It has never been tuned for 3D.
 
 PROFILE 3D is now usable. Any comparison of it with the 2D path must still
@@ -2045,4 +2050,81 @@ model that can curve, which is real work rather than a flag flip, and it
 remains the strongest mechanism-backed candidate: unlike every shape lever
 rejected in 19.3-19.8, it is a bias source rather than a variance one,
 which fits a gap that has survived every variance-side change.
+
+
+### 19.10 Per-reflection fit residuals: the 3D profile is not the problem
+
+Built because 19.3-19.9 had rejected every shape lever without localising
+what remained, and because a review asked for the held-out residual check
+that `profile_fit.csv` has columns for but the 3D path never populated.
+
+**What was added.** `Profile3dObservation::profile_gof`, the MOSFLM PKRATIO
+over the 3D peak voxels -- `sqrt(PEAKVAR / VARTOT)` with the per-voxel model
+`bg + I*P/sumP` and `VARTOT = |bg under the peak| + |I_sum|`. Deliberately
+the 2D fitter's own definition (StandardProfile.cpp:920) so the two paths'
+residuals compare directly. Written to `profile3d_fit.csv`, one row per
+reflection, with 2theta, d, the rocking-curve phase within the frame, the
+profile tier, and both intensity columns. Diagnostic only: the 100-frame 3D
+MTZ is unchanged at 49194e3a4ce5c1f94c34d761c8cb9f40.
+
+**A confound that nearly became a finding.** Binned by resolution the
+residual looks damning -- 3D gof 3.76 beyond 6 A against the 2D path's 1.16,
+converging to ~0.99 past 2 A. It is an artifact. For a fixed FRACTIONAL
+model error, PEAKVAR scales as I^2 and VARTOT as I, so **gof scales as
+sqrt(I)**, and the 2D rows are per-slice (median I/sigma 2.5) where the 3D
+rows are per-reflection (12.6). The scaling is confirmed in the data itself:
+3D gof 1.725 / 3.486 / 6.775 at I/sigma 8-16 / 16-32 / >32, i.e. doubling
+I/sigma doubles gof, with a floor at 1 where Poisson noise dominates.
+
+**At matched I/sigma the two paths are indistinguishable:**
+
+    I/sigma      n 3D   gof 3D     n 2D   gof 2D   ratio
+    0.5-1        8152    0.990    51166    0.950    1.04
+    1-2         12885    0.989    56262    0.978    1.01
+    2-4         10366    1.036    25102    1.039    1.00
+    4-8          7467    1.147    14425    1.198    0.96
+    8-16         4329    1.725     6157    1.852    0.93
+    16-32        1818    3.486     1521    3.544    0.98
+    >32           256    6.775       84    7.334    0.92
+
+The 3D profile fits as well as the 2D one, and slightly BETTER on the
+strongest spots. **Profile misfit is excluded as the cause of the 0.0329
+gap**, which retrospectively explains 19.3-19.8: every one of those levers
+refined a model that was not what was wrong.
+
+**One real signal, small.** Restricted to I/sigma > 4, the residual is
+elevated for reflections whose maximum falls in the first tenth of a frame:
+
+    phase    0.0-0.1  0.1-0.2  0.2-0.3  0.3-0.4  ...  0.9-1.0
+    gof        1.634    1.466    1.331    1.287        1.328
+
+1.634 against ~1.30 elsewhere, a 25% elevation in 10% of reflections. Worth
+noting rather than chasing: the effect is confined to one phase bin and the
+levers that could address it (NADD, the phi window) are cheap to try.
+
+**Where this leaves the search.** If the shape fits and the intensities are
+still worse, the remaining candidates are not the profile:
+
+  1. The background. DIALS defaults to a GLM with Poisson counts; PL fits a
+     least-squares plane. 19.2's non-planar background near the beam centre
+     is unaddressed and is a BIAS source, which is what survives every
+     variance-side change. Strongest candidate.
+  2. Sigma estimation. gof does not use sigma, so a well-fitted peak with a
+     misestimated error looks perfect here and still reweights refinement
+     wrongly. The 3D arm reports lower I/sigma (3.90 vs 4.60) and higher
+     R-pim (0.101 vs 0.083) than the 2D arm on MORE observations, and
+     Aimless fits it a different error model (ISa 18.7 vs 16.6). Untested.
+
+**On Kabsch coordinates.** XDS and DIALS both map pixels into (eps1, eps2,
+eps3) on the Ewald sphere before learning reference profiles; PL's 3D fitter
+learns on a raw detector-pixel x frame grid. That difference is real but
+already measured, in PL_3D_EWALD_PROFILE_PLAN.md: section 8.3 found
+sigma(eps3) flat to 1.08x over the inner 20 degrees exactly as sigma_M/zeta
+predicts but ramping 3x beyond 18 degrees, section 8.4 concluded a 3D
+profile built in those coordinates "would learn PL's positional error as
+though it were spot shape", and section 9 built the eps3-slabbed profile and
+measured it +0.0004 Rfree at 5.0 sigma, worse in 4/4 sets at both cutoffs,
+with the damage largest at the inner shells. The transform is not the next
+step while PL's radial positional residual is 0.98 px against XDS's flat
+0.45-0.51.
 
