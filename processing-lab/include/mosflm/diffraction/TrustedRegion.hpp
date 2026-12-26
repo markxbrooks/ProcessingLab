@@ -4,6 +4,9 @@
 #include "mosflm/image/DiffractionImage.hpp"
 
 #include <cstdint>
+#include <cstring>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace mosflm::diffraction {
@@ -31,6 +34,43 @@ struct TrustedRegionSettings {
     const DetectorGeometry& detector,
     const TrustedRegionSettings& settings
 );
+
+/// Cache key for ``build_trusted_mask``'s result, over every input it reads.
+///
+/// Keyed on exact bit patterns, never a rounded value, so any change to the
+/// geometry or the limits rebuilds. ``defpix_generation`` stands in for the
+/// DEFPIX mask's identity: keying on the mask's address cannot work, because
+/// ``ControlSession`` resets the owning ``shared_ptr`` before building the
+/// next one and nothing else holds a reference, so a later allocation can
+/// land on the freed address and a stale merged mask would be served for a
+/// different DEFPIX result. A counter bumped on every reset and assignment
+/// makes each mask a distinct key.
+[[nodiscard]] inline std::string trusted_mask_cache_key(
+    int width,
+    int height,
+    const DetectorGeometry& detector,
+    const TrustedRegionSettings& settings,
+    std::uint64_t defpix_generation,
+    int defpix_width
+) {
+    const auto bits = [](double v) {
+        std::uint64_t u = 0;
+        static_assert(sizeof(u) == sizeof(v));
+        std::memcpy(&u, &v, sizeof(u));
+        return u;
+    };
+    std::ostringstream ks;
+    ks << width << ':' << height << ':' << bits(detector.pixel_size_x_mm)
+       << ':' << bits(detector.pixel_size_y_mm) << ':'
+       << bits(detector.distance_mm) << ':' << bits(detector.wavelength_A)
+       << ':' << bits(detector.beam_x_mm) << ':' << bits(detector.beam_y_mm)
+       << ':' << bits(settings.trusted_radius_frac) << ':'
+       << (settings.cover_panel ? 1 : 0) << ':' << bits(settings.dmin_A) << ':'
+       << bits(settings.dmax_A) << ':' << bits(settings.beam_x_mm) << ':'
+       << bits(settings.beam_y_mm) << ':' << defpix_generation << ':'
+       << defpix_width;
+    return ks.str();
+}
 
 [[nodiscard]] inline bool is_trusted(
     const std::vector<std::uint8_t>& mask,

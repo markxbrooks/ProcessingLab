@@ -15,6 +15,7 @@
 #include <functional>
 #include <iosfwd>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -100,9 +101,10 @@ struct ControlState {
     double beam_y_mm{94.7};
     double pixel_x_mm{0.0816};
     double pixel_y_mm{0.0816};
-    /// Default matches common fine-phi Eiger scans (≪ older 0.30°, which
-    /// forced FRACTIONCALC≈0.5 on 0.15° frames when MOSAIC was omitted).
-    double mosaic_deg{0.15};
+    /// Provisional seed until AUTOSIGMA / :func:`estimate_rocking_width`
+    /// replaces it from observed rocking widths. Kept well below a typical
+    /// fine-φ oscillation (0.15°) so the osc width is not mistaken for σ_M.
+    double mosaic_deg{0.05};
     /// Beam divergence full-angles (degrees); MOSFLM ``DIVERGENCE`` / DIVH,DIVV.
     /// Default 0 unless ``DIVERGENCE`` is set (matches known-indexed insulin).
     double divh_deg{0.0};
@@ -124,6 +126,9 @@ struct ControlState {
     double yscale{1.0};
     double tilt_mrad{0.0};
     double twist_mrad{0.0};
+    /// Goniometer axis ``n = normalize(1, ay, az)`` in the predictor frame.
+    double spindle_ay{0.0};
+    double spindle_az{0.0};
     bool use_rotmat2{false};
     /// If true, widen Ewald acceptance with mosaic (indexing-style). PROCESS
     /// default is false (REEK); set ``WIDEN_EWALD ON`` for insulin oracle.
@@ -139,12 +144,67 @@ struct ControlState {
     double air_absorption_mm_inv{0.0001};
     /// Scale partials by ``1/FRACTIONCALC`` (CONTROL ``PARTIALSCALE``).
     bool scale_by_partiality{true};
+    /// Refine a per-frame scale over symmetry mates in CORRECT and apply it
+    /// before the MTZ and the quality table (CONTROL ``SCALE ON``). Off by
+    /// default: the written MTZ is unmerged with batch headers, i.e. shaped
+    /// for Aimless to scale, so scaling here would double-scale that path.
+    bool scale_batches{false};
+    /// Roughness penalty on adjacent-frame scales (CONTROL ``SCALE ON λ``).
+    double scale_smoothness{1.0};
+    /// Alternating-iteration limit (CONTROL ``SCALE ON λ N``).
+    int scale_max_iterations{300};
+    /// Also refine a relative B against accumulated dose (CONTROL
+    /// ``SCALE ON DECAY``). Off by default.
+    bool scale_decay{false};
+    /// Flag leave-one-out symmetry-mate outliers in CORRECT (CONTROL
+    /// ``OUTLIER ON|OFF [z]``). On by default, but CORRECT only applies it
+    /// when :member:`scale_batches` is also on — unscaled |z| falsely culls
+    /// low-resolution observations. Sets FLAG bit 4 (Aimless rejects it);
+    /// intensities unchanged. Quality tables skip any non-zero FLAG.
+    bool reject_outliers{true};
+    /// ``|I − Ī_loo| / σ`` cut for :member:`reject_outliers` (default 3).
+    double outlier_z_cut{3.0};
     /// Auto-estimate MOSAIC / DIVERGENCE from strong-spot widths.
     bool auto_sigma_msd{true};
     /// Rocking-curve prediction + partials summation in PROCESS (``ROCKING``).
     bool rocking_model{true};
+    /// CONTROL PREDTABLE: share one frame-invariant Ewald-root table across
+    /// a refinement chunk instead of re-enumerating h/k/l per frame.
+    bool prediction_table{false};
     /// True once CONTROL ``MOSAIC`` was given (AUTOSIGMA then keeps it).
     bool mosaic_from_user{false};
+    /// Running EMA of :func:`fit_rocking_width` results (damp mid-sweep noise).
+    double mosaic_fit_ema_deg{0.0};
+    bool mosaic_fit_ema_set{false};
+    /// Last accepted block positional xy RMS (px); used to freeze upward
+    /// MOSAIC once geometry is already tight.
+    double last_block_xy_rms_px{0.0};
+    /// Consecutive block refines with xy RMS ≤ 0.55 px.
+    int good_xy_blocks{0};
+    /// φ covered so far in PROCESS (deg); used to freeze upward MOSAIC.
+    double process_phi_covered_deg{0.0};
+    /// Last PROCESS frame number / NEWALD (for mosaic_trace.csv).
+    int mosaic_trace_frame{0};
+    std::size_t mosaic_trace_newald{0};
+    /// AUTOSIGMA mosaic updates written to ``mosaic_trace.csv`` at PROCESS end.
+    struct MosaicTraceRow {
+        double phi_deg{0.0};
+        int frame{0};
+        double fit_deg{0.0};
+        double ema_deg{0.0};
+        double applied_deg{0.0};
+        int frozen{0};
+        std::size_t n_ref{0};
+        std::size_t newald{0};
+    };
+    std::vector<MosaicTraceRow> mosaic_trace;
+    /// Lever B: scan-varying σ_M for prediction (EMA vs φ). Step function:
+    /// frame at φ uses the latest entry with ``phi_mid ≤ φ``.
+    struct MosaicScheduleEntry {
+        double phi_mid_deg{0.0};
+        double mosaic_deg{0.0};
+    };
+    std::vector<MosaicScheduleEntry> mosaic_schedule;
     /// Auto-write GXPARM.XDS after PROCESS (default ON). Override path with
     /// ``XPARMOUT``; disable with ``XPARMOUT OFF``.
     bool auto_gxparm{true};
@@ -158,6 +218,19 @@ struct ControlState {
     bool refine_distance{true};
     bool refine_beam{true};
     bool refine_tilt_twist{true};
+    bool refine_spindle_axis{true};
+    /// Largest residual (px) at which a block or sweep refinement may be
+    /// applied to the live geometry. Block fits reach 0.45-0.55 px on good
+    /// data and the peak box is +/-3 px, so a fit accepted above this still
+    /// misses the spots and mis-integrates frames until the next update.
+    double refine_accept_rms_px{1.5};
+    /// Apply RefineScope::Sweep updates while frames are still streaming.
+    /// Off by default: the sweep pool spans the whole rotation range and a
+    /// single static orientation cannot fit it, so the fit lands far above
+    /// the block residual and the next block is integrated with predictions
+    /// several px off. The wide-phi cell is refined once the sweep is
+    /// complete instead (CONTROL ``REFINE SWEEPLIVE`` to restore).
+    bool refine_sweep_live{false};
     /// OpenMP worker count for MULTIFRAME FINDSPOTS / PROCESS (CONTROL
     /// ``NPROC``). Default from ``PROCESSINGLAB_NPROC`` or hardware.
     int nproc{mosflm::util::default_nproc()};
@@ -200,9 +273,36 @@ struct ControlState {
     double phi_offset_deg{0.0};
     /// If >= 0, overrides MEAS/profile peak half-width (CONTROL ``PEAKHALF``).
     int peak_half_px{-1};
+    /// GAPFIT: smallest unmasked fraction of the peak box for a module-gap
+    /// clipped slice to be kept and measured by the profile column alone.
+    /// 1.0 (default) is the historical MOSFLM-strict cull.
+    double min_valid_peak_frac{1.0};
+    /// STAGETIME: report where PROCESS wall time goes, per stage, summed
+    /// over threads. Reporting only -- it never changes a measurement.
+    bool stage_timing{false};
+
+    /// DIVBOX: fill unsampled tiles of the regional half-box map along the
+    /// beam-divergence gradient instead of copying the nearest measured tile
+    /// flat. Default off; the flat copy is the historical behaviour.
+    bool divbox_gradient{false};
+    /// EPSPROBE: measure the spot width in XDS's standard reflection
+    /// coordinates and print it per 2theta bin and detector tile. Diagnostic
+    /// only; Stage B of ``doc/PL_3D_EWALD_PROFILE_PLAN.md``.
+    bool eps_probe{false};
+    /// PROFILE EPS3: number of rocking-coordinate slabs the learned profile
+    /// is split into; 1 (default) is the pre-Stage-C single pooled shape.
+    int profile_eps3_slabs{1};
+    double profile_eps3_slab_deg{0.05};
     /// Peak half-width (px) measured from the strong spots at the start of
     /// PROCESS (MOSFLM/XDS-style); used when PEAKHALF is not set. 0 = none.
     int spot_peak_half_px{0};
+    /// Per-detector-tile peak half-box from the measurement-box probe.
+    std::optional<diffraction::HalfBoxMap> half_box_map;
+    /// Spot σ against distance from the beam centre, measured once with the
+    /// half-box map; the curve ``PROFILE WIDTHNORM`` rescales profiles along.
+    std::optional<diffraction::RadialSigmaMap> radial_sigma;
+    /// Last INIT-lite gain used in measurement-box variance.
+    double detector_gain{1.0};
     /// Fraction of the spot flux that box encloses, by distance from the
     /// rotation axis, measured with it (aperture correction; ``APERTURE OFF``).
     std::optional<diffraction::ApertureMap> aperture;
@@ -218,14 +318,56 @@ struct ControlState {
     /// Standard-profile detector tiling (MOSFLM NMASKS / XLINES×YLINES).
     int nmasks_x{5};
     int nmasks_y{5};
+
+    /// Fit and apply the error model on the profile column too
+    /// (``ERRORMODEL PROFILE ON``). Off by default: on thaumatin it fixes
+    /// χ²(IPR) and still costs Rfree, because Aimless refines its own
+    /// ``SdFac·√(σ² + SdB·I + (SdAdd·I)²)`` on top of ours wherever it
+    /// scales, and a resolution-dependent σ rescale distorts the weights of
+    /// that scale fit (COMPARISON_PLAN Stage 4 items 3 and 4).
+    bool error_model_profile{false};
     /// Opt-in Stage 2 post-refinement on PROCESS.
     bool enable_postrefinement{false};
+    /// Store profile-fitted I as primary intensity (CONTROL ``INTENSITY
+    /// PROFILE``). Default false = summation I, profile in IPR.
+    bool intensity_from_profile{false};
     /// Shoebox depth in φ (odd). ``PROFILE 3D`` uses this as nφ; default 5
     /// when PROFILE 3D is set and NADD was left at 1. 2D PROCESS ignores it.
     int nadd{1};
     /// If true, PROCESS extracts (x,y,φ) shoeboxes and fits a 3D Rossmann
     /// profile (CONTROL ``PROFILE 3D``). Default remains 2D + ROCKING.
     bool profile_3d{false};
+    /// Learn and fit standard profiles in units of each spot's local
+    /// measured σ, so one shape serves every detector radius and a slot is
+    /// rescaled to the target spot's width instead of imposing its own
+    /// (COMPARISON_PLAN §2.6 items 10-14). On by default: on thaumatin it
+    /// takes paired Rfree from 0.1891 to 0.1880 at 1.30 Å and 0.1778 to
+    /// 0.1764 at 1.50 Å, better in all four free sets at both cutoffs, with
+    /// a summation-only merge unchanged to four decimals as the control.
+    /// ``PROFILE WIDTHNORM OFF`` restores the per-tile-only behaviour.
+    bool profile_width_norm{true};
+    /// ``PROFILE WIDTHNORM ON <γ>``: exponent on the width ratio.
+    double profile_width_gamma{1.0};
+    /// ``PROFILE RADIALFRAME ON``: rotate every offset into the spot's own
+    /// radial frame before learning and fitting, so one shape can hold
+    /// radial elongation instead of a tile averaging it over azimuth
+    /// (COMPARISON_PLAN §2.6 item 15).
+    bool profile_radial_frame{false};
+    /// ``PROFILE FLUXWEIGHT ON``: pool learners as Σ(od − bg) / Σvolume.
+    bool profile_flux_weight{false};
+    /// ``PROFILE LEARNMIN <isigi>``: minimum summation I/σ for a spot to
+    /// contribute to the learned profile. PROCESS default 3.0 (Eiger).
+    double profile_learn_min_isigi{3.0};
+    /// ``PROFILE HOLDOUT ON``: odd PROCESS blocks train (learn+fit); even
+    /// blocks evaluate only — fit from the frozen prior, do not pool that
+    /// block's learners. Default OFF.
+    bool profile_holdout{false};
+    /// ``PROFILE SHOEBOX ON [N]``: stratified peak boxes for residual maps.
+    /// With HOLDOUT ON: eval blocks only. With HOLDOUT OFF: all frames
+    /// (screen mode). Default OFF.
+    bool profile_shoebox{false};
+    int profile_shoebox_target{3000};
+    int profile_shoebox_margin{2};
 
     bool findspots_pending{false};
     FindSpotsControlSettings findspots{};
@@ -464,9 +606,32 @@ private:
     int matrix_needed_{0};
     std::vector<double> matrix_buf_;
     std::set<std::string> warned_unknown_;
+    /// PROFILE WIDTHNORM asked for without a measured radial sigma curve.
+    mutable bool warned_no_radial_sigma_{false};
     /// DEFPIX trusted mask of the running PROCESS (row-major, 1 = use).
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask_;
     int defpix_width_{0};
+    /// Bumped on every reset and every assignment of ``defpix_mask_``, and
+    /// folded into the trusted-mask cache key. The mask's address cannot
+    /// identify it: ``run_defpix`` resets the pointer before building the
+    /// next mask and nothing else holds a reference, so the allocator may
+    /// return the freed address for a different DEFPIX result and the cache
+    /// would serve the mask merged from the previous one. See
+    /// ``diffraction::trusted_mask_cache_key``.
+    std::uint64_t defpix_generation_{0};
+
+    /// Trusted-region mask cache. build_trusted_mask() evaluates hypot,
+    /// atan2 and sin per pixel -- 18.1 M pixels on an Eiger 16M -- and its
+    /// result depends only on panel size, detector geometry, the resolution
+    /// limits and the DEFPIX mask, none of which vary between frames of a
+    /// PROCESS chunk (geometry is frozen inside the OpenMP region by
+    /// construction). Rebuilding it per frame made it the hottest compute
+    /// path in a sampling profile of PROCESS. Keyed on the exact bits of
+    /// every input, so any change still rebuilds; make_process_request is
+    /// const and runs on every thread, hence mutable plus a mutex.
+    mutable std::mutex trusted_cache_mu_;
+    mutable std::shared_ptr<const std::vector<std::uint8_t>> trusted_cache_;
+    mutable std::string trusted_cache_key_;
     /// Low-resolution limit (Å) DEFPIX set just outside the beam halo; 0 if none.
     double halo_dmax_A_{0.0};
     /// Integration's low-resolution limit: DMAX / RESOLUTION if given,

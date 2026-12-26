@@ -22,11 +22,12 @@ bool voxel_trusted(
     int dc,
     int dr
 ) {
-    if (settings.box.trusted_mask.empty() || settings.box.trusted_width <= 0) {
+    if (!settings.box.trusted_mask || settings.box.trusted_mask->empty() ||
+        settings.box.trusted_width <= 0) {
         return true;
     }
     return is_trusted(
-        settings.box.trusted_mask,
+        *settings.box.trusted_mask,
         settings.box.trusted_width,
         box.col0 + dc,
         box.row0 + dr
@@ -327,7 +328,6 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
         bool ok{false};
     };
     std::vector<Prep> prep(boxes.size());
-    int peak_half = 0;
     int nphi = 0;
     for (std::size_t i = 0; i < boxes.size(); ++i) {
         const auto& box = boxes[i];
@@ -346,7 +346,6 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
             out.push_back(obs);
             continue;
         }
-        peak_half = box.peak_half;
         nphi = box.nphi;
         auto& pr = prep[i];
         pr.bg = fit_background_3d(box, settings);
@@ -402,9 +401,30 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
         out.push_back(obs);
     }
 
-    if (peak_half < 1 || nphi < 1) {
+    if (nphi < 1) {
         return out;
     }
+
+    // One profile per distinct peak_half. The regional half-box map gives
+    // reflections different box sizes (5..9 px on this Eiger), and a profile
+    // learned on a (2h+1)^2 * nphi grid is only meaningful for boxes of that
+    // h -- the two guards below compare box.peak_half against it. Before this
+    // loop peak_half was whichever box happened to come last in pass 1, so
+    // every box of any other size was skipped at both guards and fell back to
+    // summation only.
+    std::vector<int> halves;
+    for (const auto& box : boxes) {
+        if (!box.ok || box.nphi != nphi || box.peak_half < 1) {
+            continue;
+        }
+        if (std::find(halves.begin(), halves.end(), box.peak_half) ==
+            halves.end()) {
+            halves.push_back(box.peak_half);
+        }
+    }
+    // The groups partition the boxes by peak_half, so every box is visited by
+    // exactly one iteration.
+    for (const int peak_half : halves) {
     const int side = 2 * peak_half + 1;
     const int np = nphi * side * side;
 
@@ -581,6 +601,7 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
             obs.sigma = obs.profile_sigma;
         }
     }
+    }  // peak_half group
     return out;
 }
 
@@ -664,6 +685,12 @@ crystal::MosflmReflection profile3d_to_mosflm(
         row.sigma = static_cast<float>(row.sigma * corr);
         row.ipr = static_cast<float>(row.ipr * corr);
         row.sigipr = static_cast<float>(row.sigipr * corr);
+        if (!(row.sigma >= static_cast<float>(kPostLpSigmaFloor))) {
+            row.sigma = static_cast<float>(kPostLpSigmaFloor);
+        }
+        if (!(row.sigipr >= static_cast<float>(kPostLpSigmaFloor))) {
+            row.sigipr = static_cast<float>(kPostLpSigmaFloor);
+        }
         row.lp = static_cast<float>(1.0 / corr);
     } else {
         row.lp = static_cast<float>(lp_factor(

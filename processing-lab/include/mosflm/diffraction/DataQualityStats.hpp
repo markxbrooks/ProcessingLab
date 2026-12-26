@@ -25,6 +25,9 @@ struct ResolutionShellStats {
     double anomal_corr_pct{0.0};
     double sigano{0.0};
     int nano{0};
+    /// Mean leave-one-out ``(I − Ī)² / σ²`` over compared mates (−99 if none).
+    double chi2{-99.0};
+    int chi2_n{0};
 };
 
 /// Full completeness / quality report for an unmerged PROCESS reflection list.
@@ -57,6 +60,9 @@ struct ImageRmeasStats {
     int n_accepted{0};
     int n_compared{0};
     double rmeas_pct{-99.9};
+    /// Raw R-meas sums so callers can form a cumulative curve vs image.
+    double numerator{0.0};
+    double denominator{0.0};
 };
 
 /// Build XDS-style completeness / R-factor / R-meas / CC(1/2) table from

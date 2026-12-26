@@ -418,6 +418,7 @@ ExperimentModel resolve_experiment(const ExperimentInputs& in) {
         g.symmetry_number = p.space_group;
         apply_import(m, g, MetadataSource::PreviousRun);
         m.tilt_twist_mrad = {p.tilt_twist_mrad, MetadataSource::PreviousRun};
+        m.spindle_yz = {p.spindle_yz, MetadataSource::PreviousRun};
         m.mosaicity_deg = {p.mosaicity_deg, MetadataSource::PreviousRun};
         Eigen::Matrix3d a;
         for (int r = 0; r < 3; ++r) {
@@ -494,7 +495,7 @@ ExperimentModel resolve_experiment(const ExperimentInputs& in) {
     if (in.refine || seed) {
         static const std::pair<const char*, const char*> keywords[] = {
             {"orientation", "ORIENTATION"}, {"cell", "CELL"}, {"distance", "DISTANCE"},
-            {"beam", "BEAM"}, {"tilt_twist", "TILT"}};
+            {"beam", "BEAM"}, {"tilt_twist", "TILT"}, {"spindle_axis", "AXIS"}};
         std::string refine;
         for (const auto& [name, keyword] : keywords) {
             if (refines(name)) {
@@ -546,6 +547,12 @@ std::vector<std::string> ExperimentModel::control_lines() const {
         lines.push_back("TILT " + fmt(tilt_twist_mrad.value.first, 4));
         lines.push_back("TWIST " + fmt(tilt_twist_mrad.value.second, 4));
     }
+    if (spindle_yz.set() &&
+        std::hypot(spindle_yz.value.first, spindle_yz.value.second) > 1e-12) {
+        lines.push_back(
+            "AXIS " + fmt(spindle_yz.value.first, 6) + " " + fmt(spindle_yz.value.second, 6)
+        );
+    }
     lines.insert(lines.end(), orientation_control.begin(), orientation_control.end());
     lines.insert(lines.end(), refinement_control.begin(), refinement_control.end());
     return lines;
@@ -593,6 +600,10 @@ void ExperimentModel::write_summary(std::ostream& os) const {
         os << "  Tilt/twist:    " << fmt(tilt_twist_mrad.value.first, 2) << " " << fmt(tilt_twist_mrad.value.second, 2)
            << " mrad" << tag(tilt_twist_mrad.source) << '\n';
     }
+    if (spindle_yz.set()) {
+        os << "  Spindle axis:  " << fmt(1000.0 * spindle_yz.value.first, 2) << " "
+           << fmt(1000.0 * spindle_yz.value.second, 2) << " mrad" << tag(spindle_yz.source) << '\n';
+    }
     if (orientation.set()) {
         os << "  Orientation:   refined matrix, no autoindexing" << tag(orientation.source) << '\n';
     }
@@ -624,6 +635,7 @@ void apply_control_state(
     for (const auto& [name, on] : {std::pair{"orientation", st.refine_orientation}, std::pair{"cell", st.refine_cell},
                                    std::pair{"distance", st.refine_distance}, std::pair{"beam", st.refine_beam},
                                    std::pair{"tilt_twist", st.refine_tilt_twist},
+                                   std::pair{"spindle_axis", st.refine_spindle_axis},
                                    std::pair{"mosaicity", !st.mosaic_from_user}}) {
         if (on) {
             m.refine.emplace_back(name);

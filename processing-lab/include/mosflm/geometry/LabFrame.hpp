@@ -2,6 +2,8 @@
 
 #include <Eigen/Dense>
 
+#include <vector>
+
 namespace mosflm {
 
 /**
@@ -120,6 +122,35 @@ void cpp_mm_to_mosflm_xdet_yscale(
     double yscale,
     double& xdet_px,
     double& ydet_px
+);
+
+/// Unit spindle in the C++ predictor frame: ``(1, ay, az)`` normalised.
+/// ``ay = az = 0`` is rotation about +X.
+[[nodiscard]] inline Eigen::Vector3d spindle_axis_unit(double ay, double az) {
+    Eigen::Vector3d n(1.0, ay, az);
+    const double s = n.norm();
+    if (s > 1e-15) {
+        n /= s;
+        return n;
+    }
+    return Eigen::Vector3d(1.0, 0.0, 0.0);
+}
+
+/// Right-handed rotation by ``phi_deg`` about ``axis``.
+[[nodiscard]] Eigen::Matrix3d rotation_about_axis_deg(
+    const Eigen::Vector3d& axis,
+    double phi_deg
+);
+
+/// Analytic Ewald φ for rotation about ``axis`` (``s0 = (0,0,1/λ)``).
+///
+/// Solves ``s0 · R_n(φ) q = −|q|² / 2``. Returns up to two solutions in
+/// degrees, wrapped to (−180, 180]; empty if none. ``axis = (1,0,0)`` is
+/// the historical ``qy sinφ + qz cosφ = −(λ/2)|q|²`` solver.
+[[nodiscard]] std::vector<double> ewald_phi_solutions_about_axis_deg(
+    const Eigen::Vector3d& q0,
+    double wavelength_A,
+    const Eigen::Vector3d& axis
 );
 
 }  // namespace mosflm

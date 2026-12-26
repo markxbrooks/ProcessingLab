@@ -16,6 +16,8 @@
 *.mtz
 # Build directories
 build/
+config.*
+bin/*
 _build/
 GXPARM.XDS
 XPARM.XDS
@@ -45,4 +47,5 @@ depcomp
 install-sh
 missing
 texinfo.tex
+__pycache__/
 /bin/ProcessingLab

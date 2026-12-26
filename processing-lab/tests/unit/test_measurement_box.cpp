@@ -2,6 +2,7 @@
  * MEAS-style measurement box: peak/bg rim, tilted plane, overlap flag.
  */
 
+#include <algorithm>
 #include "mosflm/diffraction/MeasurementBox.hpp"
 #include "mosflm/diffraction/ReflectionPredictor.hpp"
 #include "test_util.hpp"
@@ -239,6 +240,7 @@ int main() {
         CHECK(ap.has_value());
         if (ap) {
             CHECK_EQ(static_cast<int>(ap->fraction.size()), 6);
+            CHECK_EQ(ap->n_bins_y, 1);
             CHECK(ap->fraction[0] > ap->fraction[1] && ap->fraction[1] > ap->fraction[3] &&
                   ap->fraction[3] > ap->fraction[4]);
             CHECK(ap->fraction[0] < 1.0 && ap->fraction[4] > 0.3);
@@ -250,6 +252,108 @@ int main() {
             const double mid = ap->at(300.0, 200.0 + 1.0 * ap->max_distance / 6.0);
             CHECK(mid <= ap->fraction[0] && mid >= ap->fraction[1]);
             CHECK_CLOSE(axis.distance(10.0, 150.0), 50.0, 1e-12);
+        }
+        // DIVBOX: unsampled tiles are filled along the divergence gradient
+        // |r|^2/D instead of copying the nearest measured tile flat. Spots are
+        // confined to the centre tile so the other eight go unsampled. A
+        // 20 mm distance is used because a 600x420 px panel at a realistic
+        // 200 mm subtends too little 2theta for the gradient to move a
+        // rounded pixel count -- the test is of the scaling, not a geometry.
+        {
+            mosflm::image::DiffractionImage im2;
+            im2.metadata.width = 600;
+            im2.metadata.height = 420;
+            im2.pixels.assign(600u * 420u, 2);
+            std::vector<std::pair<double, double>> mid;
+            for (int ky = 0; ky < 5; ++ky) {
+                for (int kx = 0; kx < 5; ++kx) {
+                    const int col = 264 + 18 * kx;
+                    const int row = 174 + 18 * ky;
+                    mid.emplace_back(col, row);
+                    for (int dr = -8; dr <= 8; ++dr) {
+                        for (int dc = -8; dc <= 8; ++dc) {
+                            const double v = 4000.0 * std::exp(
+                                -0.5 * (dc * dc + dr * dr) / (1.4 * 1.4)
+                            );
+                            im2.pixels[static_cast<std::size_t>(row + dr) *
+                                           600u +
+                                       static_cast<std::size_t>(col + dc)] +=
+                                static_cast<std::int32_t>(v);
+                        }
+                    }
+                }
+            }
+            const double bcol = 300.0;
+            const double brow = 210.0;
+
+            const auto build = [&](double dist_mm) {
+                SpotExtentEstimator e;
+                e.set_grid(3, 3, 600, 420);
+                e.set_beam_radial(bcol, brow, 8, 250.0);
+                if (dist_mm > 0.0) {
+                    e.set_divergence_gradient(dist_mm, 0.075);
+                }
+                e.add(im2, mid);
+                return e.half_box_map();
+            };
+
+            const auto flat = build(0.0);
+            const auto grad = build(20.0);
+            CHECK(flat.has_value());
+            CHECK(grad.has_value());
+            if (flat && grad) {
+                CHECK_EQ(static_cast<int>(flat->half_box.size()), 9);
+                CHECK_EQ(static_cast<int>(grad->half_box.size()), 9);
+                // The measured centre tile is untouched by either fill.
+                CHECK_EQ(flat->half_box[4], grad->half_box[4]);
+                // Flat fill copies it to every unsampled tile.
+                for (std::size_t i = 0; i < 9; ++i) {
+                    CHECK_EQ(flat->half_box[i], flat->half_box[4]);
+                }
+                // The gradient grows the corners and matches |r|^2/D exactly.
+                const auto g_of = [&](int ix, int iy) {
+                    const double col = (ix + 0.5) * 600.0 / 3.0;
+                    const double row = (iy + 0.5) * 420.0 / 3.0;
+                    const double r_mm =
+                        std::hypot(col - bcol, row - brow) * 0.075;
+                    const double ra = std::hypot(20.0, r_mm);
+                    return ra * ra / 20.0;
+                };
+                const double g_ref = g_of(1, 1);
+                for (int iy = 0; iy < 3; ++iy) {
+                    for (int ix = 0; ix < 3; ++ix) {
+                        if (ix == 1 && iy == 1) {
+                            continue;
+                        }
+                        const double want = static_cast<double>(grad->half_box[4]) *
+                                            g_of(ix, iy) / g_ref;
+                        const int expect = std::clamp(
+                            static_cast<int>(std::lround(want)), 2, 14
+                        );
+                        CHECK_EQ(
+                            grad->half_box[static_cast<std::size_t>(iy * 3 + ix)],
+                            expect
+                        );
+                    }
+                }
+                CHECK(grad->half_box[0] > flat->half_box[0]);
+            }
+        }
+
+        // 2D detector grid: fractions vary over the surface, not only radially.
+        SpotExtentEstimator est2;
+        est2.set_axis(axis, 600, 420);
+        est2.set_grid(3, 3, 600, 420);
+        est2.add(img, centres);
+        const auto ap2 = est2.aperture(4);
+        CHECK(ap2.has_value());
+        if (ap2) {
+            CHECK_EQ(ap2->n_bins_x, 3);
+            CHECK_EQ(ap2->n_bins_y, 3);
+            CHECK_EQ(static_cast<int>(ap2->fraction.size()), 9);
+            const double c = ap2->at(300.0, 200.0);
+            const double corner = ap2->at(30.0, 30.0);
+            CHECK(c > 0.3 && corner > 0.3);
         }
     }
 

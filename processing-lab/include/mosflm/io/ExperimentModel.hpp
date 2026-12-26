@@ -61,6 +61,8 @@ struct PreviousModel {
     std::pair<double, double> beam_mm{};
     std::pair<double, double> pixel_mm{};
     std::pair<double, double> tilt_twist_mrad{};
+    /// Goniometer axis ``n = normalize(1, y, z)`` in the predictor frame.
+    std::pair<double, double> spindle_yz{0.0, 0.0};
     double mosaicity_deg{0.0};
     /// MOSFLM [A] (row-major; rows lab X, Y, Z; columns a*, b*, c*), scaled
     /// by ``matrix_wavelength_A`` (A = λ·UB).
@@ -72,7 +74,7 @@ struct PreviousModel {
 
 /// Parameters ``--refine`` names (and ``all`` / ``none``).
 inline constexpr const char* kRefinableParameters[] = {
-    "orientation", "cell", "distance", "beam", "tilt_twist", "mosaicity"};
+    "orientation", "cell", "distance", "beam", "tilt_twist", "spindle_axis", "mosaicity"};
 
 /// Inputs for one sweep of ``ProcessingLab run``.
 struct ExperimentInputs {
@@ -133,6 +135,8 @@ struct ExperimentModel {
     Sourced<std::array<double, 9>> orientation;
     /// Detector tilt / twist (mrad), when an earlier run refined them.
     Sourced<std::pair<double, double>> tilt_twist_mrad;
+    /// Goniometer axis ``(ay, az)`` from an earlier run.
+    Sourced<std::pair<double, double>> spindle_yz;
     /// Mosaicity (°) carried from ``--from``; fixed or re-estimated as the
     /// refinement policy says.
     Sourced<double> mosaicity_deg;

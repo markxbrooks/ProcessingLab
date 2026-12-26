@@ -237,6 +237,7 @@ set(MOSFLM_GEOMETRY_SOURCES
     src/geometry/ReciprocalLattice.cpp
     src/geometry/OrientationMatrix.cpp
     src/geometry/DetectorGeometry.cpp
+    src/geometry/ReflectionFrame.cpp
     src/geometry/LabFrame.cpp
     src/geometry/Rotmat.cpp
     src/geometry/Dstar.cpp
@@ -264,10 +265,14 @@ set(MOSFLM_GEOMETRY_SOURCES
     src/diffraction/Strategy.cpp
     src/diffraction/DetectorInit.cpp
     src/diffraction/StandardProfile.cpp
+    src/diffraction/ProfileShoebox.cpp
     src/diffraction/Shoebox.cpp
     src/diffraction/Profile3d.cpp
     src/diffraction/ProfileFitter.cpp
     src/diffraction/LpCorrection.cpp
+    src/diffraction/BatchScaling.cpp
+    src/diffraction/OutlierRejection.cpp
+    src/diffraction/ErrorModel.cpp
     src/diffraction/DataQualityStats.cpp
     src/diffraction/SystematicAbsences.cpp
     src/refinement/PostRefinement.cpp
@@ -543,11 +548,67 @@ if(BUILD_TESTING)
     target_link_libraries(test_rotation_lp PRIVATE processinglab_geometry)
     add_test(NAME rotation_lp COMMAND test_rotation_lp)
 
+    add_executable(test_detector_inverse
+        tests/unit/test_detector_inverse.cpp
+    )
+    target_link_libraries(test_detector_inverse PRIVATE processinglab_geometry)
+    add_test(NAME detector_inverse COMMAND test_detector_inverse)
+
+    add_executable(test_failure_gate
+        tests/unit/test_failure_gate.cpp
+    )
+    target_link_libraries(test_failure_gate PRIVATE processinglab_geometry)
+    add_test(NAME failure_gate COMMAND test_failure_gate)
+
+    add_executable(test_absence_hoist
+        tests/unit/test_absence_hoist.cpp
+    )
+    target_link_libraries(test_absence_hoist PRIVATE processinglab_geometry)
+    add_test(NAME absence_hoist COMMAND test_absence_hoist)
+
+    add_executable(test_trusted_cache_key
+        tests/unit/test_trusted_cache_key.cpp
+    )
+    target_link_libraries(test_trusted_cache_key PRIVATE processinglab_geometry)
+    add_test(NAME trusted_cache_key COMMAND test_trusted_cache_key)
+
+    add_executable(test_phi_window
+        tests/unit/test_phi_window.cpp
+    )
+    target_link_libraries(test_phi_window PRIVATE processinglab_geometry)
+    add_test(NAME phi_window COMMAND test_phi_window)
+
     add_executable(test_positional_refinement
         tests/unit/test_positional_refinement.cpp
     )
     target_link_libraries(test_positional_refinement PRIVATE processinglab_geometry)
     add_test(NAME positional_refinement COMMAND test_positional_refinement)
+
+    # Measurement tool, not a test: sweeps the batch-scaling smoothness over
+    # an existing MTZ. EXCLUDE_FROM_ALL because it is only wanted when the
+    # question comes up; build it with
+    #   cmake --build <build> --target lambda_sweep
+    add_executable(lambda_sweep EXCLUDE_FROM_ALL
+        tools/lambda_sweep.cpp
+    )
+    target_link_libraries(lambda_sweep PRIVATE processinglab_geometry)
+
+    add_executable(test_batch_scaling
+        tests/unit/test_batch_scaling.cpp
+    )
+    target_link_libraries(test_batch_scaling PRIVATE processinglab_geometry)
+    add_test(NAME batch_scaling COMMAND test_batch_scaling)
+
+    add_executable(test_outlier_rejection
+        tests/unit/test_outlier_rejection.cpp
+    )
+    target_link_libraries(test_outlier_rejection PRIVATE processinglab_geometry)
+    add_test(NAME outlier_rejection COMMAND test_outlier_rejection)
+    add_executable(test_error_model
+        tests/unit/test_error_model.cpp
+    )
+    target_link_libraries(test_error_model PRIVATE processinglab_geometry)
+    add_test(NAME error_model COMMAND test_error_model)
 
     add_executable(test_partial_summation
         tests/unit/test_partial_summation.cpp
@@ -667,6 +728,11 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test_prediction_divergence PRIVATE processinglab_geometry)
     add_test(NAME prediction_divergence COMMAND test_prediction_divergence)
+    add_executable(test_predict_cusp
+        tests/unit/test_predict_cusp.cpp
+    )
+    target_link_libraries(test_predict_cusp PRIVATE processinglab_geometry)
+    add_test(NAME predict_cusp COMMAND test_predict_cusp)
 
     add_executable(test_control_session
         tests/unit/test_control_session.cpp
@@ -943,6 +1009,11 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test_lab_frame PRIVATE processinglab_geometry)
     add_test(NAME lab_frame COMMAND test_lab_frame)
+    add_executable(test_orgx_beam_mapping
+        tests/unit/test_orgx_beam_mapping.cpp
+    )
+    target_link_libraries(test_orgx_beam_mapping PRIVATE processinglab_geometry)
+    add_test(NAME orgx_beam_mapping COMMAND test_orgx_beam_mapping)
 
     if(MOSFLM_FORTRAN_TESTS)
         add_executable(test_fortran_c_api

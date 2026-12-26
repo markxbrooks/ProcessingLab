@@ -61,6 +61,9 @@ struct PostRefinementSettings {
     double outlier_phi_deg{2.0};
     /// Reject positional outliers (pixels) when detector term is active.
     double outlier_pos_px{80.0};
+    /// Goniometer axis in the predictor frame: ``(1, ay, az)`` normalised.
+    double spindle_ay{0.0};
+    double spindle_az{0.0};
 };
 
 struct PostRefinementResult {
@@ -76,26 +79,29 @@ struct PostRefinementResult {
     bool ok{false};
 };
 
-/// Analytic Ewald φ for spindle about +X (C++ predictor frame).
+/// Analytic Ewald φ for rotation about ``axis`` (default +X).
 ///
-/// Solves ``q_y sinφ + q_z cosφ = −(λ/2)|q|²`` for ``q = UB·h``.
+/// Solves ``s0 · R_n(φ) q = −|q|² / 2`` with ``s0 = (0,0,1/λ)``.
 /// Returns up to two solutions in degrees; empty if none.
 [[nodiscard]] std::vector<double> ewald_phi_solutions_deg(
     const Eigen::Vector3d& q0,
-    double wavelength_A
+    double wavelength_A,
+    const Eigen::Vector3d& axis = Eigen::Vector3d::UnitX()
 );
 
 /// Pick the Ewald φ closest to ``target_deg`` (or NaN if no solutions).
 [[nodiscard]] double nearest_ewald_phi_deg(
     const Eigen::Vector3d& q0,
     double wavelength_A,
-    double target_deg
+    double target_deg,
+    const Eigen::Vector3d& axis = Eigen::Vector3d::UnitX()
 );
 
 /**
  * Predict MOSFLM XDET/YDET pixels for one Miller index at ``phi_deg``.
  *
- * Returns false if the ray misses the detector plane.
+ * Returns false if the ray misses the detector plane. ``axis`` is the
+ * goniometer rotation axis in the predictor frame (default +X).
  */
 [[nodiscard]] bool predict_xdet_ydet_px(
     const OrientationMatrix& orientation,
@@ -108,7 +114,8 @@ struct PostRefinementResult {
     double beam_x_mm,
     double beam_y_mm,
     double& xdet_px,
-    double& ydet_px
+    double& ydet_px,
+    const Eigen::Vector3d& axis = Eigen::Vector3d::UnitX()
 );
 
 /// Stage 2 post-refinement: cell scale, missetting, mosaic from partials.

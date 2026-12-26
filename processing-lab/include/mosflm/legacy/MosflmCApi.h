@@ -307,7 +307,7 @@ double mosflm_lp_factor(
 /**
  * Box summation integrate (row-major ``nslow×nfast``).
  *
- * \param apply_lp  Non-zero → scale intensity/sigma inside the integrator
+ * \param apply_lp  Non-zero → apply still-image LP correction (1/lp_factor)
  * \param n_preds   May be 0 with ``preds == NULL``
  */
 int mosflm_integrate_summation(

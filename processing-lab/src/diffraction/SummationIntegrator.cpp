@@ -156,12 +156,16 @@ std::vector<IntegratedReflection> SummationIntegrator::integrate(
                  ? (static_cast<double>(n_peak * n_peak) / static_cast<double>(n_bg)) *
                        std::fabs(bg_mean)
                  : 0.0);
+        // Floor variance in raw counts; re-floor σ after LP (intensity
+        // units) so 1/(L·P) cannot undo it near the beam.
         r.sigma = std::sqrt(std::max(var, 1.0));
         if (settings.apply_lp) {
             apply_lp_inplace(
                 detector, r.x_mm, r.y_mm, r.intensity, r.sigma,
                 settings.polarization_fraction
             );
+        } else {
+            floor_sigma_post_lp(r.sigma);
         }
         r.ok = true;
         out.push_back(r);

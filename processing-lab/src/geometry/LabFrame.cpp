@@ -1,8 +1,91 @@
 #include "mosflm/geometry/LabFrame.hpp"
 
+#include <Eigen/Geometry>
+
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace mosflm {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kRad = kPi / 180.0;
+
+}  // namespace
+
+Eigen::Matrix3d rotation_about_axis_deg(
+    const Eigen::Vector3d& axis,
+    double phi_deg
+) {
+    Eigen::Vector3d n = axis;
+    const double nrm = n.norm();
+    if (nrm > 1e-15) {
+        n /= nrm;
+    } else {
+        n = Eigen::Vector3d(1.0, 0.0, 0.0);
+    }
+    return Eigen::AngleAxisd(phi_deg * kRad, n).toRotationMatrix();
+}
+
+std::vector<double> ewald_phi_solutions_about_axis_deg(
+    const Eigen::Vector3d& q0,
+    double wavelength_A,
+    const Eigen::Vector3d& axis
+) {
+    std::vector<double> out;
+    if (!(wavelength_A > 0.0)) {
+        return out;
+    }
+    Eigen::Vector3d n = axis;
+    const double nrm = n.norm();
+    if (nrm > 1e-15) {
+        n /= nrm;
+    } else {
+        n = Eigen::Vector3d(1.0, 0.0, 0.0);
+    }
+    const double q2 = q0.squaredNorm();
+    double A = 0.0;
+    double B = 0.0;
+    double rhs = 0.0;
+    // Fast path: rotation about +X matches the historical solver.
+    if (std::fabs(n.y()) < 1e-15 && std::fabs(n.z()) < 1e-15 && n.x() > 0.0) {
+        A = q0.z();
+        B = q0.y();
+        rhs = -0.5 * wavelength_A * q2;
+    } else {
+        const Eigen::Vector3d s0(0.0, 0.0, 1.0 / wavelength_A);
+        const double nds = s0.dot(n);
+        const double ndq = n.dot(q0);
+        A = s0.dot(q0) - nds * ndq;
+        B = s0.dot(n.cross(q0));
+        rhs = -0.5 * q2 - nds * ndq;
+    }
+    const double amp = std::hypot(A, B);
+    if (amp < 1e-15) {
+        return out;
+    }
+    if (std::fabs(rhs) > amp + 1e-12) {
+        return out;
+    }
+    const double alpha = std::atan2(B, A);
+    const double delta = std::acos(std::clamp(rhs / amp, -1.0, 1.0));
+    const double phi1 = (alpha + delta) / kRad;
+    const double phi2 = (alpha - delta) / kRad;
+    out.push_back(phi1);
+    if (std::fabs(delta) > 1e-9) {
+        out.push_back(phi2);
+    }
+    for (double& p : out) {
+        while (p > 180.0) {
+            p -= 360.0;
+        }
+        while (p <= -180.0) {
+            p += 360.0;
+        }
+    }
+    return out;
+}
 
 Eigen::Matrix3d mosflm_lab_to_cpp() {
     Eigen::Matrix3d R;

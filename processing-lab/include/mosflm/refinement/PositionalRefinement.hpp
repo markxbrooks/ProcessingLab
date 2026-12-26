@@ -44,6 +44,15 @@ struct PositionalRefinementSettings {
     bool refine_beam{true};
     /// Detector tilt/twist (MOSFLM ``ROTMAT2`` ray–plane model).
     bool refine_tilt_twist{true};
+    /// Goniometer axis direction: two small components of
+    /// ``n = normalize(1, ay, az)``. Off by default so a single-φ pool
+    /// cannot trade the axis against the crystal misset.
+    bool refine_spindle_axis{false};
+    /// Starting axis (and the held value when not refined).
+    double spindle_ay{0.0};
+    double spindle_az{0.0};
+    /// Cap on ``hypot(ay, az)`` (~50 mrad).
+    double max_spindle_axis{0.05};
     int max_iterations{12};
     /// Minimum observations kept after outlier rejection.
     std::size_t min_observations{50};
@@ -56,6 +65,14 @@ struct PositionalRefinementSettings {
     double max_beam_shift_mm{1.0};
     double max_metric_frac{0.03};
     double max_tilt_twist_mrad{30.0};
+    /// Reject a fit whose final residual exceeds this, however much it
+    /// improved on the starting geometry. The parameter caps above bound how
+    /// far the model may move; this bounds how well it must end up fitting.
+    /// A fit that still misses the spots by more than a peak box half-width
+    /// is not a refinement, and applying it mis-integrates every frame until
+    /// the next update. Infinity (the default) keeps the relative-improvement
+    /// behaviour for callers that have no better geometry to fall back on.
+    double max_accept_rms_px{std::numeric_limits<double>::infinity()};
     /// φ residual weight: 1° of φ error counts as this many pixels.
     double phi_weight_px_per_deg{10.0};
 };
@@ -72,6 +89,9 @@ struct PositionalRefinementResult {
     /// Refined detector tilt / twist (mrad; ``use_rotmat2`` model).
     double tilt_mrad{};
     double twist_mrad{};
+    /// Refined spindle axis, ``n = normalize(1, ay, az)``.
+    double spindle_ay{};
+    double spindle_az{};
     double rms_initial_px{};
     double rms_px{};
     /// Final rms of the detector residuals alone (px), and of the φ
@@ -82,6 +102,11 @@ struct PositionalRefinementResult {
     /// offset between the prediction and the measured centroids.
     double mean_dx_px{};
     double mean_dy_px{};
+    /// How far this update moves the predicted centroids (rms px over the
+    /// used observations). Reported, not limited: a correction from a poor
+    /// starting geometry is legitimately large, and what matters is the
+    /// residual it ends on, which ``max_accept_rms_px`` bounds.
+    double predicted_shift_px{};
     std::size_t n_input{};
     std::size_t n_used{};
     /// Why ``ok`` is false (empty when ok).
@@ -96,7 +121,8 @@ struct PositionalRefinementResult {
 /// (it only shifts φ and is invisible in X/Y), the
 /// cell restricted to the metric allowed by the space group (via
 /// :class:`MetricTensorProjector`), the crystal-to-detector distance, the
-/// direct-beam position and the detector tilt/twist.
+/// direct-beam position, the detector tilt/twist and (Global) the spindle
+/// axis direction.
 class PositionalRefiner {
 public:
     /// Refine geometry.

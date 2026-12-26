@@ -101,6 +101,103 @@ void DetectorGeometry::mm_to_pixel(
     yf = y_mm / pixel_size_y_mm;
 }
 
+void DetectorGeometry::pixel_to_mm(
+    double xf,
+    double yf,
+    double& x_mm,
+    double& y_mm
+) const {
+    const double px =
+        (std::fabs(yscale) > 1e-15) ? (pixel_size_x_mm / yscale)
+                                    : pixel_size_x_mm;
+    x_mm = xf * px;
+    y_mm = yf * pixel_size_y_mm;
+}
+
+bool DetectorGeometry::detector_mm_to_lab(
+    double x_mm,
+    double y_mm,
+    Eigen::Vector3d& s_hat
+) const {
+    // Exact inverse of lab_to_detector_mm; see doc/PL_3D_EWALD_PROFILE_PLAN.md.
+    const double xtofd = distance_mm * 100.0;
+    if (xtofd < 1e-6) {
+        return false;
+    }
+
+    // Undo the beam origin: forward wrote x_mm = YG_out + beam_x, y_mm = XG_out
+    // + beam_y.
+    const double a_out = y_mm - beam_y_mm;  // XG_out = DXTOF * XM
+    const double b_out = x_mm - beam_x_mm;  // YG_out = DXTOF * YM
+
+    // Undo the CCOM (OMEGA0) rotation. Forward: XM = XG*cos - YG*sin,
+    // YM = XG*sin + YG*cos, so the inverse rotation gives DXTOF*XG, DXTOF*YG.
+    const double om = ccom_deg * kDtor;
+    const double cos_om = std::cos(om);
+    const double sin_om = std::sin(om);
+    const double ap = a_out * cos_om + b_out * sin_om;   // DXTOF * XG
+    const double bp = -a_out * sin_om + b_out * cos_om;  // DXTOF * YG
+
+    double xg = 0.0;
+    double yg = 0.0;
+    if (use_rotmat2) {
+        // DXTOF = D / k with k = XG*n1 + YG*n2 + D*n3, so XG = AP*k/D and
+        // substituting back closes on k.
+        const double tilt_rad = tilt_mrad * 1.0e-3;
+        const double twist_rad = twist_mrad * 1.0e-3;
+        const Eigen::Vector3d n = rotmat2_detnor(tilt_rad, twist_rad);
+        const double denom = 1.0 - (ap * n.x() + bp * n.y()) / distance_mm;
+        if (std::fabs(denom) < 1e-15) {
+            return false;
+        }
+        const double k = distance_mm * n.z() / denom;
+        if (std::fabs(k) < 1e-15) {
+            return false;
+        }
+        xg = ap * k / distance_mm;
+        yg = bp * k / distance_mm;
+    } else {
+        // DXTOF = XTOFRA + a*XG + b*YG with XG = AP/DXTOF, YG = BP/DXTOF gives
+        // DXTOF^2 - XTOFRA*DXTOF - (a*AP + b*BP) = 0. The positive root is the
+        // branch the forward transform is on; a = b = 0 recovers XTOFRA.
+        const double fdist = kDtor / (xtofd * 100.0);
+        const double a_coef = tilt_mrad * fdist * 100.0;
+        const double b_coef = twist_mrad * fdist * 100.0;
+        const double disc =
+            xtofra * xtofra + 4.0 * (a_coef * ap + b_coef * bp);
+        if (disc < 0.0) {
+            return false;
+        }
+        const double dxtof = 0.5 * (xtofra + std::sqrt(disc));
+        if (std::fabs(dxtof) < 1e-15) {
+            return false;
+        }
+        xg = ap / dxtof;
+        yg = bp / dxtof;
+    }
+
+    // Undo the XG/YG swap: forward had XG = yr, YG = xr, with
+    // (xr, yr, distance) parallel to s1.
+    s_hat = Eigen::Vector3d(yg, xg, distance_mm);
+    const double norm = s_hat.norm();
+    if (norm < 1e-15) {
+        return false;
+    }
+    s_hat /= norm;
+    return true;
+}
+
+bool DetectorGeometry::detector_to_lab(
+    double xf,
+    double yf,
+    Eigen::Vector3d& s_hat
+) const {
+    double x_mm = 0.0;
+    double y_mm = 0.0;
+    pixel_to_mm(xf, yf, x_mm, y_mm);
+    return detector_mm_to_lab(x_mm, y_mm, s_hat);
+}
+
 double DetectorGeometry::two_theta_deg(double x_mm, double y_mm) const {
     const double dx = x_mm - beam_x_mm;
     const double dy = y_mm - beam_y_mm;

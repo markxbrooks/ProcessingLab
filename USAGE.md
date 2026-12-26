@@ -136,7 +136,7 @@ box. The refinement policy is printed with the metadata:
 
 ```text
   Mosaicity:     0.101°  [previous run]  (re-estimated)
-  Refine:        orientation, mosaicity; fixed: cell, distance, beam, tilt_twist
+  Refine:        orientation, mosaicity; fixed: cell, distance, beam, tilt_twist, spindle_axis
 ```
 
 `--refine` changes it. `--refine orientation,cell` also refines the cell,
@@ -337,6 +337,7 @@ logged as `AUTOINDEX: nearest-neighbour max cell … → DMAX …`.
 | `PROCESS first TO last [START φ] [ANGLE Δφ]` | Frames to integrate. `START`/`ANGLE` override header φ. |
 | `DMIN` / `DMAX` / `RESOLUTION` | Predictor resolution limits (Å). Unset `DMIN` uses the farthest inset detector corner. An explicit value overrides that. |
 | `REFINE ALL` or `REFINE ORIENTATION CELL DISTANCE BEAM TILT` (any subset) | Parameters positional refinement may change during PROCESS. Default `ALL`; `--xparm` sets `ORIENTATION` (as XDS INTEGRATE; the imported cell and detector are kept). See [Geometry refinement during PROCESS](#geometry-refinement-during-process) for which are refined when. |
+| `REFINE … SWEEPLIVE` | Also apply sweep-wide updates to the live geometry while frames stream. Off by default, and `ALL` does not imply it: it says *when* an update is applied, not which parameters may move. See [Geometry refinement during PROCESS](#geometry-refinement-during-process). |
 | `INVERTX ON\|OFF` | Handedness of a supplied `MATRIX`: `ON` (default) for MOSFLM/ADSC matrices, `OFF` for ProcessingLab or XDS-frame matrices (`--xparm` sets it). |
 | `PHI_OFFSET` | Added to every frame’s φ. |
 
@@ -415,15 +416,21 @@ GO
 | ------- | ------- |
 | `SEPARATION x [y]` | Measurement-box size (mm). |
 | `PEAKHALF n` | Peak half-width (pixels); clamped to half `SEPARATION`. Without it the box is sized from the strong spots at the start of PROCESS. |
+| `GAPFIT ON [f]\|OFF` | Keep a peak box clipped by a module gap / DEFPIX mask when the unmasked fraction of the peak is at least `f` (default **0.5**), and measure it with the **profile** column only (`summation_invalid`). `OFF` (CONTROL default) is MOSFLM-strict: one masked peak pixel omits the slice. The `run` command injects `GAPFIT ON 0.5`. Not Lever A: stored `I` stays summation except for those clipped slices. |
 | `APERTURE ON\|OFF` | Aperture correction (default ON): intensities are divided by the fraction of a spot's flux the measured peak box holds, measured on strong spots by distance from the rotation axis (spot tails along the rotation direction lengthen with it). The log's `APERTURE CORRECTION` line gives the fractions; 1.0 for compact spots (CCP4 insulin), about 0.5–0.7 on 76c1b. Not applied with `PEAKHALF`. |
 | `MINFRAC` | Drop reflections with `FRACTIONCALC` below this (default 0.5). |
-| `PARTIALSCALE ON\|OFF` | Scale `I`/`σ` by `1/FRACTIONCALC` (default ON). |
+| `PARTIALSCALE ON\|OFF` | Scale `I`/`σ` by `1/FRACTIONCALC` (default ON). Applies only to the non-rocking branch; in rocking mode, where slices are summed by `sum_partial_slices`, it has no effect. |
+| `SCALE ON\|OFF [DECAY] [λ] [N]` | Refine one multiplicative scale per frame against symmetry mates in CORRECT, and apply it to `I`/`σ` before the corrected MTZ and the quality table. **Off by default** in bare CONTROL (MTZ shaped for Aimless to scale). The `run` command injects `SCALE ON` + `OUTLIER ON` before CORRECT — needed so leave-one-out outlier |z| is not computed on unscaled mates (that falsely culls ~3% of observations, mostly low-res). Head-to-head Aimless uses `ONLYMERGE` / `native-sum`, so that path does not double-scale. `OUTLIER` is skipped when SCALE is OFF. `λ` (default 1.0) is the roughness penalty on adjacent-frame scales. **Do not set it below ~0.1**: the penalty is load-bearing, and without it frames with few observations are driven to near-zero scale, inflating their intensities enormously — on thaumatin, λ = 0 drops CC½ from 98.3% to 73%. Above ~0.25 the result barely depends on it. `N` (default 300) caps the alternating iterations. `DECAY` additionally refines one relative B against accumulated dose (off by default; `NODECAY` turns it back off). Words and numbers may be given in any order. Distinct from `PARTIALSCALE`. See [Per-frame scaling](#per-frame-scaling-in-correct). |
 | `POLARIZATION ρ` | LP polarisation fraction (default 0.98). |
 | `AIR c` | Air absorption (mm⁻¹). |
 | `AUTOSIGMA ON\|OFF` | Estimate mosaic / divergence from partials (default ON). |
 | `POSTREFINE [PERIOD n] \| OFF` | Misset refine every *n* frames (default period 25). |
 | `WIDEN_EWALD ON\|OFF` | Widen Ewald with mosaic (PROCESS default OFF). |
 | `NMASKS nx ny` | Standard-profile detector bins. |
+| `PROFILE HOLDOUT ON\|OFF` | Leakage-free profile diagnosis: odd PROCESS blocks train (learn+fit as usual); even blocks **evaluate only** — fit from the frozen prior and do not pool that block’s learners. Writes `profile_fit.csv` with a `holdout_eval` column. Default **OFF**. Stored `I` stays summation unless `INTENSITY PROFILE`. |
+| `PROFILE SHOEBOX ON [N] [MARGIN m]` | Capture stratified peak boxes for residual-map diagnosis (`R = D − (B + kP)`). With `PROFILE HOLDOUT ON`, only eval blocks contribute (leakage-free). With HOLDOUT OFF, all frames contribute (short screen mode). Writes `profile_shoeboxes/index.csv` + `boxes.bin` (~`N` records, default 3000; prioritises 20–6 Å). `MARGIN` adds ±φ frames (default 2). Summation stays primary `I`. Analyse with `tools/headtohead/profile_residual.py [--deep]`. |
+| `PROFILE FLUXWEIGHT ON\|OFF` | Pool learners as Σ(od−bg)/Σvolume instead of an unweighted mean of unit-volume shapes. Default **OFF**. |
+| `PROFILE LEARNMIN <isigi>` | Minimum summation I/σ for a spot to enter the learned profile. PROCESS default **3**. Raising it drops weak noisy learners that can broaden the pooled shape. |
 
 ### Geometry refinement during PROCESS
 
@@ -440,13 +447,93 @@ much rotation the observations cover:
   76c1b distance 385 → 392 mm, c 71.8 → 74.5 Å) and pulled the predicted φ
   off the spots. If a block's step exceeds the safety caps, it is retried
   with the misset and beam alone, so the crystal is still followed.
-- **The sweep so far** (every 4 blocks, once 15° are covered): the cell, the
-  misset and tilt/twist against up to 400 observations from every block,
-  pooled — like XDS CORRECT, from a rotation range wide enough to fix the
-  cell's shape.
+- **The sweep so far** (`REFINE SWEEPLIVE`, off by default): the cell, the
+  misset and tilt/twist against up to 400 observations pooled from every
+  block — like XDS CORRECT, from a rotation range wide enough to fix the
+  cell's shape. This is **not applied during streaming** by default. The
+  pooled observations span the whole rotation range, and a crystal that has
+  drifted cannot be fitted by any single static orientation, so the fit lands
+  far above the per-block residual (on thaumatin 5.9–8.4 px against the
+  blocks' 0.45 px). Applying it left the following block predicting spots
+  several px off — more than the peak box half-width — so those frames
+  integrated as background until the next block refinement pulled the
+  geometry back. The block refinements track the cell well enough on their
+  own: on thaumatin they hold 57.930 Å against XDS's 57.929 Å, which the
+  sweep fit used to drag to 57.879 Å.
 
 Each `POSITIONAL REFINE` line gives the residual split into detector
 (`xy`, px, with its mean offset) and φ (degrees).
+
+An update is applied only if it improves the residual **and** ends on a small
+enough one, so that a refinement which improves without converging cannot be
+committed to a geometry that already works:
+
+| Limit | Default | Meaning |
+| ----- | ------- | ------- |
+| Acceptance residual | 1.5 px | Largest final residual at which a block or sweep update may be applied. Blocks reach 0.45–0.55 px on good data and the peak box is ±3 px. |
+
+The limit is left open for the pre-refinement, which starts from the indexing
+solution with nothing better to fall back on; it applies to every later
+update. A refused update prints `(not applied: …)` with the measured value,
+and a refused block is retried with the misset and beam alone.
+
+Each applied update also reports how far it **moved** the predicted centroids
+(`moved … px`). That is a diagnostic, not a limit: a large correction from a
+poor starting geometry is legitimate, and what decides whether a fit is
+trustworthy is the residual it ends on, not the distance it travelled.
+
+### Per-frame scaling in CORRECT
+
+`SCALE ON` refines one multiplicative factor per frame over symmetry mates,
+on the model `I_observed = K_frame · I_true`, and divides `I`, `σ`, `IPR` and
+`SIGIPR` by it. σ moves with I, so a group's internal weights and every
+reflection's I/σ are unchanged — this corrects a systematic error, it does not
+reweight.
+
+The solve alternates two closed-form steps: each reflection's mean is the
+weighted mean of its mates given the scales, then each frame's scale solves its
+normal equation given the means. The overall scale is degenerate
+(`K → cK`, `Ī → Ī/c`), so the scales are normalised to mean 1. Adjacent frames
+are physically similar, so a free parameter per frame over-fits where
+completeness is low; `λ` penalises `Σ (K_i − K_{i+1})²` and is scaled
+internally by the mean per-frame weight, so its useful range does not depend on
+the data's absolute intensity scale.
+
+Only unflagged observations with finite `I`, `σ > 0` and `I/σ ≥ 1` in groups of
+at least two mates constrain the fit; systematic absences are excluded. Every
+frame present in the input is corrected, including those that constrained
+nothing — their scale comes from the smoothness penalty, i.e. their neighbours,
+and the count is reported. The log gives the fitted range, mean |K−1|, the
+weighted residual before and after, and the iteration count.
+
+`DECAY` adds a single relative B over the sweep, modelling radiation damage
+as `exp(−2 B t s²)` with `t` the fraction elapsed and `s = 1/2d`. It is off by
+default because it is not always there to find: on thaumatin's 2400-frame
+sweep it fits B = 0.23 Å² and changes R-meas by under 0.02 points in every
+resolution shell, while roughly doubling the iteration count. Turn it on when
+a dataset shows a monotone decline in the fitted per-frame scales; a scale
+series that oscillates without drifting is absorption, not decay, and `DECAY`
+will not help it.
+
+λ is not a tuning knob so much as a floor. Measured on thaumatin's full
+2400-frame sweep, R-meas moves only 24.0% → 23.7% as λ goes from 0.25 to 100,
+but below about 0.1 the fit collapses — low-completeness frames run away to
+K ≈ 0.01 and CC½ falls to 73%. Watch CC½ rather than R-meas to catch that:
+R-meas understates it. Stronger smoothing is close to free, and brings the
+fitted scale range closer to what XDS reports for the same data.
+
+The log reports the fitted range, mean |K−1|, the weighted residual before
+and after, the iteration count, and the last scale step against the
+convergence tolerance. Note that the tolerance is an *absolute* bound on the
+largest per-frame step, so it does not scale with the number of frames: a long
+sweep can be stable to every printed digit and still report that it hit the
+iteration limit. Read the residual and the last step, not the limit message
+alone — on a 2400-frame sweep, raising the cap from 30 to 300 changed no
+reported statistic at all.
+
+It needs enough rotation to work: a scale that varies with φ cannot be
+separated from the data on a narrow wedge. It also cannot help the
+single-image case, where there are no cross-frame mates at all.
 
 ### Untrusted pixels (DEFPIX)
 
@@ -714,3 +801,14 @@ Known matrix, no indexing (insulin-style):
 ./bin/ProcessingLab HKLOUT /tmp/out.mtz --image insulin_1_001.img \
   processing-lab/testdata/images/known_indexed/cpp_process.in
 ```
+
+## MCP adapter (read-only diagnostics)
+
+`processing-lab/tools/pl_mcp/` is a local stdio MCP server for Cursor (and
+other MCP hosts). It wraps `tools/headtohead` scripts — `list_runs`,
+`summarize_profile_holdout`, `summarize_profile_residuals`,
+`compare_to_baseline` — without launching PROCESS or writing the frozen
+PROFILE HOLDOUT end-gate (`processing_20261206_205443` by default).
+
+Project wiring: `.cursor/mcp.json` → `run_server.sh`. Details and env vars:
+`processing-lab/tools/pl_mcp/README.md`.

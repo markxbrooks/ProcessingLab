@@ -1,5 +1,6 @@
 #include "mosflm/refinement/PositionalRefinement.hpp"
 
+#include "mosflm/geometry/LabFrame.hpp"
 #include "mosflm/geometry/MetricTensorProjector.hpp"
 #include "mosflm/refinement/PostRefinement.hpp"
 
@@ -53,7 +54,7 @@ Eigen::Matrix3d nearest_orthogonal(const Eigen::Matrix3d& M) {
 }
 
 /// Parameter layout: [rot_x, rot_y, rot_z, metric c_1..c_k, distance,
-/// beam_x, beam_y, tilt_mrad, twist_mrad].
+/// beam_x, beam_y, tilt_mrad, twist_mrad, spindle_ay, spindle_az].
 struct Model {
     Eigen::Matrix3d U0;
     const MetricTensorProjector* projector;
@@ -85,6 +86,7 @@ Eigen::VectorXd residuals(
     det.use_rotmat2 = true;
     det.tilt_mrad = p(base + 3);
     det.twist_mrad = p(base + 4);
+    const Eigen::Vector3d axis = spindle_axis_unit(p(base + 5), p(base + 6));
     const double bx = p(base + 1);
     const double by = p(base + 2);
     Eigen::VectorXd r = Eigen::VectorXd::Zero(3 * static_cast<Eigen::Index>(obs.size()));
@@ -96,13 +98,15 @@ Eigen::VectorXd residuals(
         const bool has_phi = std::isfinite(o.phi_obs_deg);
         const double phi = nearest_ewald_phi_deg(
             om.miller_to_lab(o.h, o.k, o.l), wavelength_A,
-            has_phi ? o.phi_obs_deg : o.phi_deg
+            has_phi ? o.phi_obs_deg : o.phi_deg, axis
         );
         double x = 0.0;
         double y = 0.0;
         const double w = std::sqrt(std::max(o.weight, 0.0));
         if (!std::isfinite(phi) ||
-            !predict_xdet_ydet_px(om, o.h, o.k, o.l, phi, wavelength_A, det, bx, by, x, y)) {
+            !predict_xdet_ydet_px(
+                om, o.h, o.k, o.l, phi, wavelength_A, det, bx, by, x, y, axis
+            )) {
             // Lost from the detector: large penalty keeps the step honest.
             r(3 * i) = 50.0 * w;
             r(3 * i + 1) = 50.0 * w;
@@ -138,7 +142,8 @@ void split_rms(
         o.weight = 1.0;
         o.phi_sigma_deg = 1.0;  // φ residual comes back in degrees
     }
-    const Eigen::VectorXd r = residuals(model, p, wavelength_A, det, plain, use, 1.0);
+    const Eigen::VectorXd r =
+        residuals(model, p, wavelength_A, det, plain, use, 1.0);
     double sxy = 0.0;
     double sphi = 0.0;
     double sx = 0.0;
@@ -169,6 +174,44 @@ double rms_of(const Eigen::VectorXd& r, const std::vector<char>& use) {
     return n > 0 ? std::sqrt(r.squaredNorm() / static_cast<double>(n)) : 0.0;
 }
 
+/// How far the predicted centroids move between ``p_from`` and ``p_to``
+/// (rms px over the used observations).
+///
+/// The observed centroids cancel in the difference of the two residual
+/// vectors, so this is the displacement of the predictions alone. Weights
+/// and the φ component are dropped: the question is how far the spots move
+/// on the detector, in pixels.
+double predicted_shift_rms_px(
+    const Model& model,
+    const Eigen::VectorXd& p_from,
+    const Eigen::VectorXd& p_to,
+    double wavelength_A,
+    const DetectorGeometry& det,
+    const std::vector<PositionalObservation>& obs,
+    const std::vector<char>& use
+) {
+    std::vector<PositionalObservation> plain(obs);
+    for (auto& o : plain) {
+        o.weight = 1.0;
+    }
+    const Eigen::VectorXd a =
+        residuals(model, p_from, wavelength_A, det, plain, use, 1.0);
+    const Eigen::VectorXd b =
+        residuals(model, p_to, wavelength_A, det, plain, use, 1.0);
+    double sum = 0.0;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < obs.size(); ++i) {
+        if (!use[i]) {
+            continue;
+        }
+        const double dx = b(3 * i) - a(3 * i);
+        const double dy = b(3 * i + 1) - a(3 * i + 1);
+        sum += dx * dx + dy * dy;
+        ++n;
+    }
+    return n > 0 ? std::sqrt(sum / static_cast<double>(n)) : 0.0;
+}
+
 }  // namespace
 
 PositionalRefinementResult PositionalRefiner::refine(
@@ -188,6 +231,8 @@ PositionalRefinementResult PositionalRefiner::refine(
     out.beam_y_mm = beam_y_mm;
     out.tilt_mrad = detector.tilt_mrad;
     out.twist_mrad = detector.twist_mrad;
+    out.spindle_ay = settings.spindle_ay;
+    out.spindle_az = settings.spindle_az;
     out.n_input = observations.size();
     if (observations.size() < settings.min_observations || !(wavelength_A > 0.0)) {
         out.reason = "too few observations";
@@ -208,7 +253,7 @@ PositionalRefinementResult PositionalRefiner::refine(
     };
 
     const int base = 3 + model.n_metric;
-    const int np = base + 5;
+    const int np = base + 7;
     Eigen::VectorXd p = Eigen::VectorXd::Zero(np);
     p.segment(3, model.n_metric) = c0;
     const double phi_w = settings.phi_weight_px_per_deg;
@@ -221,6 +266,8 @@ PositionalRefinementResult PositionalRefiner::refine(
     p(base + 2) = beam_y_mm;
     p(base + 3) = detector.tilt_mrad;
     p(base + 4) = detector.twist_mrad;
+    p(base + 5) = settings.spindle_ay;
+    p(base + 6) = settings.spindle_az;
     const Eigen::VectorXd p_start = p;
 
     // Finite-difference steps and active mask.
@@ -241,11 +288,15 @@ PositionalRefinementResult PositionalRefiner::refine(
     step(base + 3) = step(base + 4) = 0.1;
     active[static_cast<std::size_t>(base + 3)] = settings.refine_tilt_twist;
     active[static_cast<std::size_t>(base + 4)] = settings.refine_tilt_twist;
+    step(base + 5) = step(base + 6) = 2e-4;
+    active[static_cast<std::size_t>(base + 5)] = settings.refine_spindle_axis;
+    active[static_cast<std::size_t>(base + 6)] = settings.refine_spindle_axis;
 
     std::vector<char> use(observations.size(), 1);
     const std::vector<char> all(observations.size(), 1);
     try {
-        Eigen::VectorXd r = residuals(model, p, wavelength_A, detector, observations, use, phi_w);
+        Eigen::VectorXd r =
+            residuals(model, p, wavelength_A, detector, observations, use, phi_w);
         out.rms_initial_px = rms_of(r, use);
         double lambda = 1e-3;
         for (int iter = 0; iter < settings.max_iterations; ++iter) {
@@ -275,8 +326,10 @@ PositionalRefinementResult PositionalRefiner::refine(
                 }
                 Eigen::VectorXd q = p;
                 q(k) += step(k);
-                J.col(k) = (residuals(model, q, wavelength_A, detector, observations, use, phi_w) - r) /
-                           step(k);
+                J.col(k) =
+                    (residuals(model, q, wavelength_A, detector, observations, use, phi_w) -
+                     r) /
+                    step(k);
             }
             const Eigen::MatrixXd JtJ = J.transpose() * J;
             const Eigen::VectorXd g = J.transpose() * r;
@@ -290,8 +343,9 @@ PositionalRefinementResult PositionalRefiner::refine(
                 }
                 const Eigen::VectorXd dp = A.ldlt().solve(-g);
                 const Eigen::VectorXd q = p + dp;
-                const Eigen::VectorXd rq =
-                    residuals(model, q, wavelength_A, detector, observations, use, phi_w);
+                const Eigen::VectorXd rq = residuals(
+                    model, q, wavelength_A, detector, observations, use, phi_w
+                );
                 if (rq.squaredNorm() < cost) {
                     p = q;
                     r = rq;
@@ -308,11 +362,19 @@ PositionalRefinementResult PositionalRefiner::refine(
         out.rms_px = rms_of(r, use);
         // Compare like with like: starting residual on the final subset.
         out.rms_initial_px = rms_of(
-            residuals(model, p_start, wavelength_A, detector, observations, use, phi_w), use
+            residuals(
+                model, p_start, wavelength_A, detector, observations, use, phi_w
+            ),
+            use
         );
         out.n_used = static_cast<std::size_t>(std::count(use.begin(), use.end(), char{1}));
         split_rms(model, p, wavelength_A, detector, observations, use, out.rms_xy_px, out.rms_phi_deg,
                   out.mean_dx_px, out.mean_dy_px);
+        // How far this update moves the predicted spots. Computed before the
+        // rejections below so a refused fit still reports it.
+        out.predicted_shift_px = predicted_shift_rms_px(
+            model, p_start, p, wavelength_A, detector, observations, use
+        );
 
         // Safety caps on the total change.
         const Eigen::VectorXd dpt = p - p_start;
@@ -326,7 +388,8 @@ PositionalRefinementResult PositionalRefiner::refine(
             std::hypot(dpt(base + 1), dpt(base + 2)) > settings.max_beam_shift_mm ||
             metric_frac > settings.max_metric_frac ||
             std::fabs(p(base + 3)) > settings.max_tilt_twist_mrad ||
-            std::fabs(p(base + 4)) > settings.max_tilt_twist_mrad) {
+            std::fabs(p(base + 4)) > settings.max_tilt_twist_mrad ||
+            std::hypot(p(base + 5), p(base + 6)) > settings.max_spindle_axis) {
             out.reason = "change exceeds caps: rot " + std::to_string(dpt(0)) + "," +
                          std::to_string(dpt(1)) + "," + std::to_string(dpt(2)) +
                          " deg, distance " +
@@ -335,9 +398,22 @@ PositionalRefinementResult PositionalRefiner::refine(
                          " mm, metric " + std::to_string(metric_frac) +
                          ", tilt/twist " + std::to_string(p(base + 3)) + "/" +
                          std::to_string(p(base + 4)) + " mrad" +
+                         ", axis " + std::to_string(p(base + 5)) + "," +
+                         std::to_string(p(base + 6)) +
                          ", rms " + std::to_string(rms_of(r, use)) + " px";
             return out;
         }
+        // An improvement is not enough: the fit has to end up fitting. A
+        // residual larger than a peak box half-width means the predictions
+        // still miss the spots, so applying it would mis-integrate every
+        // frame until the next update.
+        if (out.rms_px > settings.max_accept_rms_px) {
+            out.reason = "residual " + std::to_string(out.rms_px) +
+                         " px exceeds the acceptance limit " +
+                         std::to_string(settings.max_accept_rms_px) + " px";
+            return out;
+        }
+
         out.orientation = model.orientation(p);
         out.cell = cell_from_metric_tensor(
             projector.metric_from_coefficients(p.segment(3, model.n_metric))
@@ -347,6 +423,8 @@ PositionalRefinementResult PositionalRefiner::refine(
         out.beam_y_mm = p(base + 2);
         out.tilt_mrad = p(base + 3);
         out.twist_mrad = p(base + 4);
+        out.spindle_ay = p(base + 5);
+        out.spindle_az = p(base + 6);
         out.ok = true;
         out.improved = out.rms_px < out.rms_initial_px;
     } catch (const std::domain_error& ex) {

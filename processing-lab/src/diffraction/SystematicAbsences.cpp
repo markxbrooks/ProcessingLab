@@ -148,14 +148,16 @@ AbsenceAnalysis analyze_systematic_absences(
         out.axes[static_cast<std::size_t>(i)] =
             score_axis(reflections, i, tetragonal_metric);
 
-    // A tetragonal axial signature matching 4_1(c) and 2_1(a,b), plus
-    // intensity agreement under both added twofold operators, supports the
-    // P 41 21 2 / P 43 21 2 pair.
+    // Laue 4/mmm (the two added twofolds on top of P4) is what SCALE and
+    // OUTLIER need. Screw-axis periods pick the space group within that
+    // Laue class; they must not gate the twofold test. On thaumatin the
+    // c-axis Fourier often prefers period 2 over 4 even when 00l is clearly
+    // 4n-only, which used to skip the twofold check entirely and leave
+    // OUTLIER blind in P4 (COMPARISON_PLAN Stage 2).
     const auto strong = [](const AbsenceZoneScore& z, int period) {
         return z.period == period && z.observations >= 8 && z.probability >= 0.95;
     };
-    if (tetragonal_metric && strong(out.axes[0], 2) &&
-        strong(out.axes[1], 2) && strong(out.axes[2], 4)) {
+    if (tetragonal_metric) {
         std::map<Hkl, std::pair<double, int>> sums;
         for (const auto& r : reflections) {
             if (r.sigma <= 0.0f || !std::isfinite(r.intensity) ||
@@ -176,11 +178,16 @@ AbsenceAnalysis analyze_systematic_absences(
         out.twofold_b_pairs = b.second;
         out.laue_group_checked = a.second >= 20 && b.second >= 20;
         if (out.laue_group_checked && a.first >= 0.6 && b.first >= 0.6) {
-            out.suggested_space_group = 92;  // #96 is the indistinguishable enantiomorph
-            out.suggestion_confidence = std::min({out.axes[0].probability,
-                                                  out.axes[1].probability,
-                                                  out.axes[2].probability,
-                                                  a.first, b.first});
+            // #96 is the indistinguishable enantiomorph.
+            out.suggested_space_group = 92;
+            out.suggestion_confidence = std::min(a.first, b.first);
+            if (strong(out.axes[0], 2) && strong(out.axes[1], 2) &&
+                strong(out.axes[2], 4)) {
+                out.suggestion_confidence = std::min({out.suggestion_confidence,
+                                                      out.axes[0].probability,
+                                                      out.axes[1].probability,
+                                                      out.axes[2].probability});
+            }
         }
     }
     return out;

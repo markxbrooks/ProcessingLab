@@ -671,6 +671,9 @@ DefpixResult run_defpix(
     for (std::size_t k = 0; k < ring_mean.size(); ++k) {
         ring_mean[k] = ring_n[k] > 0 ? ring_sum[k] / static_cast<double>(ring_n[k]) : 0.0;
     }
+    // Rings treated as the beamstop disc (contiguous with the beam). Halo
+    // regions may seed from shade only on these rings.
+    std::vector<char> inner_shadow(static_cast<std::size_t>(n_rings), 0);
 
     if (settings.find_defects) {
         for (int r = 0; r < h; ++r) {
@@ -729,18 +732,33 @@ DefpixResult run_defpix(
         for (std::size_t k = 0; k < per_ring.size(); ++k) {
             ring_median[k] = median(per_ring[k]);
         }
-        // Expected level: the block's own ring, unless the whole ring is
-        // shaded (a beamstop filling it): then the highest ring median out
-        // to 64 px further, if the ring is below the value range of that.
+        // Expected level: the block's own ring. A beamstop filling the
+        // inner rings is dimmer than everything further out, so those rings
+        // take the brightest median within 64 px — but only while they are
+        // still contiguous with the beam. A bright ice ring further out
+        // must not raise ``expected`` for the trusted rings inside it
+        // (thaumatin: r = 620–760 px was 50–91% Shaded because of this).
         const int reach = std::max(1, 64 / s);
         std::vector<double> expected(static_cast<std::size_t>(n_rings), 0.0);
+        bool still_inner = true;
         for (int k = 0; k < n_rings; ++k) {
             double outer = 0.0;
             for (int j = k; j <= std::min(k + reach, n_rings - 1); ++j) {
                 outer = std::max(outer, ring_median[static_cast<std::size_t>(j)]);
             }
             const double own = ring_median[static_cast<std::size_t>(k)];
-            expected[static_cast<std::size_t>(k)] = 10000.0 * own < settings.value_range_low * outer ? outer : own;
+            const bool below =
+                outer > 0.0 &&
+                10000.0 * own < settings.value_range_low * outer;
+            if (still_inner && below) {
+                inner_shadow[static_cast<std::size_t>(k)] = 1;
+                expected[static_cast<std::size_t>(k)] = outer;
+            } else {
+                expected[static_cast<std::size_t>(k)] = own;
+                if (own > 0.0) {
+                    still_inner = false;
+                }
+            }
         }
         for (const auto& b : blocks) {
             const double e = expected[static_cast<std::size_t>(b.ring)];
@@ -770,11 +788,20 @@ DefpixResult run_defpix(
         std::vector<float> counts(npix, -1.0f);
         std::vector<std::uint8_t> usable(npix);
         std::vector<std::uint8_t> shaded(npix);
-        for (std::size_t i = 0; i < npix; ++i) {
-            usable[i] = static_cast<std::uint8_t>(is(i, PixelStatus::Trusted) && sums.n_valid[i] >= 2);
-            shaded[i] = static_cast<std::uint8_t>(is(i, PixelStatus::Shaded));
-            if (usable[i] && res.background[i] >= 0.0f) {
-                counts[i] = res.background[i] * static_cast<float>(sums.n_valid[i] - 1);
+        for (int r = 0; r < h; ++r) {
+            for (int c = 0; c < w; ++c) {
+                const std::size_t i = static_cast<std::size_t>(r) * static_cast<std::size_t>(w) +
+                                      static_cast<std::size_t>(c);
+                usable[i] = static_cast<std::uint8_t>(
+                    is(i, PixelStatus::Trusted) && sums.n_valid[i] >= 2
+                );
+                const int ring = std::min(ring_of(c, r), n_rings - 1);
+                shaded[i] = static_cast<std::uint8_t>(
+                    is(i, PixelStatus::Shaded) && inner_shadow[static_cast<std::size_t>(ring)]
+                );
+                if (usable[i] && res.background[i] >= 0.0f) {
+                    counts[i] = res.background[i] * static_cast<float>(sums.n_valid[i] - 1);
+                }
             }
         }
         res.halo = find_beam_halo(counts, usable, shaded, w, h, bc, br, py / px, settings);

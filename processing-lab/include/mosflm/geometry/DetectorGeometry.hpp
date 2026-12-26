@@ -45,6 +45,39 @@ struct DetectorGeometry {
 
     void mm_to_pixel(double x_mm, double y_mm, double& xf, double& yf) const;
 
+    /// Exact inverse of :meth:`mm_to_pixel`.
+    void pixel_to_mm(double xf, double yf, double& x_mm, double& y_mm) const;
+
+    /**
+     * Unit scattering direction for a point on the detector, in millimetres.
+     *
+     * Exact inverse of :meth:`lab_to_detector_mm` up to the ray's length:
+     * ``lab_to_detector_mm`` projects any ``s1`` with positive z onto the
+     * plane, so only the direction can be recovered. Both MMTOPX branches
+     * (``use_rotmat2`` and the old ``XTOFRA + TILT*X + TWIST*Y``) are
+     * inverted in closed form; see ``doc/PL_3D_EWALD_PROFILE_PLAN.md`` §5.
+     *
+     * Needed to map detector pixels onto the Ewald sphere in the standard
+     * reflection frame ``{e1, e2, e3}``. The inline inverse in
+     * ``SpotToRlp.cpp`` is a flat projection that ignores tilt and twist and
+     * must not be used for that.
+     *
+     * Returns false when the geometry is degenerate (zero distance, or a
+     * point that no ray with positive z can reach).
+     */
+    [[nodiscard]] bool detector_mm_to_lab(
+        double x_mm,
+        double y_mm,
+        Eigen::Vector3d& s_hat
+    ) const;
+
+    /// :meth:`detector_mm_to_lab` composed with :meth:`pixel_to_mm`.
+    [[nodiscard]] bool detector_to_lab(
+        double xf,
+        double yf,
+        Eigen::Vector3d& s_hat
+    ) const;
+
     [[nodiscard]] double two_theta_deg(double x_mm, double y_mm) const;
 };
 

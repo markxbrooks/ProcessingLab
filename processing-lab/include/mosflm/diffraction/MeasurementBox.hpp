@@ -72,26 +72,76 @@ struct RotationAxisLine {
     }
 };
 
-/// Fraction of a spot's flux a peak box encloses, by distance from the
-/// rotation axis.
+/// Fraction of a spot's flux a peak box encloses over the detector.
 ///
 /// Spots have long, faint tails along the rotation direction (76c1b: a
 /// σ ≈ 1 px core with tails to ±10 px), longer the further they are from the
 /// axis, which a box sized for precision cuts off. Dividing by the enclosed
 /// fraction measured on strong spots (an aperture correction) restores that
 /// flux without enlarging the box, which would add background noise.
+///
+/// Prefer a 2D detector grid (``n_bins_x`` × ``n_bins_y``); a 1×N layout is
+/// the older radial binning by distance from the rotation axis.
 struct ApertureMap {
     RotationAxisLine axis;
-    double max_distance{1.0};  ///< Distance covered by the bins (px).
+    double max_distance{1.0};  ///< Distance covered by radial bins (px).
     int half_box{0};  ///< The peak box the fractions are for.
-    /// Enclosed fraction per distance bin (equal widths from 0 to
-    /// ``max_distance``); bins with too few strong spots take ``overall``.
+    int n_bins_x{1};
+    int n_bins_y{1};
+    int detector_width{0};
+    int detector_height{0};
+    /// Enclosed fraction per cell (row-major ``iy * n_bins_x + ix``); cells
+    /// with too few strong spots take a neighbour or ``overall``.
     std::vector<double> fraction;
     std::vector<std::size_t> n_spots;
     double overall{1.0};
 
-    /// Fraction at pixel (``col``, ``row``), linear between bin centres.
+    /// Fraction at pixel (``col``, ``row``); bilinear on a 2D grid, or
+    /// linear along radial bins when ``n_bins_y == 1``.
     [[nodiscard]] double at(double col, double row) const;
+};
+
+/// Peak-box half-width by detector tile (from :class:`SpotExtentEstimator`).
+struct HalfBoxMap {
+    int n_bins_x{1};
+    int n_bins_y{1};
+    int detector_width{0};
+    int detector_height{0};
+    /// Row-major ``iy * n_bins_x + ix``; values are peak half-widths (px).
+    std::vector<int> half_box;
+    int fallback{3};
+
+    /// Half-box at pixel (``col``, ``row``); ``fallback`` if the map is empty.
+    [[nodiscard]] int at(double col, double row) const;
+};
+
+/// Spot σ (px) against distance from the beam centre.
+///
+/// Spot width grows with 2θ, and one detector tile spans a wide range of it
+/// -- on thaumatin the innermost of 25 tiles holds every reflection from 20
+/// to ~3 Å -- so a profile learned over a tile is too broad for the tile's
+/// inner spots and too narrow for its outer ones. ``ΣIPR/ΣI`` read 1.35 at
+/// 20-6 Å and 0.93 at 2.0-1.8 Å for exactly that reason. This is the curve
+/// a profile has to be rescaled along (COMPARISON_PLAN §2.6 item 6).
+struct RadialSigmaMap {
+    double beam_col{0.0};
+    double beam_row{0.0};
+    double r_max{0.0};  ///< Outer edge of the last bin (px).
+    /// Mean σ (px) per equal-width radius bin; ``<= 0`` where unmeasured.
+    std::vector<double> sigma;
+    /// Detector-wide mean σ (px): the reference width, fixed for a run.
+    double sigma_overall{0.0};
+    /// Bins that held enough strong spots to be measured; the rest were
+    /// extrapolated along a line through the outer half of those.
+    int n_measured{0};
+
+    /// σ (px) at pixel (``col``, ``row``): linear between bin centres, the
+    /// nearest populated bin past the ends, ``sigma_overall`` if the curve
+    /// holds nothing.
+    [[nodiscard]] double at(double col, double row) const;
+    [[nodiscard]] bool empty() const {
+        return sigma.empty() || !(sigma_overall > 0.0);
+    }
 };
 
 /// MOSFLM MEAS-inspired measurement-box / background / overlap controls.
@@ -106,6 +156,11 @@ struct MeasurementBoxSettings {
     double separation_y_mm{0.57};
     /// If >= 0, overrides the peak half-width derived from SEPARATION.
     int peak_half_px{-1};
+    /// Optional per-region peak half-width; when set, each spot uses its
+    /// detector tile (``peak_half_px`` is the global fallback).
+    std::optional<HalfBoxMap> half_box_map{};
+    /// Detector gain for counting-stats variance (INIT-lite / header).
+    double detector_gain{1.0};
     /// Background rim thickness outside the peak square (pixels).
     int bg_rim_px{2};
     /// Iterative background outlier clip on plane residuals; 0 disables.
@@ -124,12 +179,30 @@ struct MeasurementBoxSettings {
     int centroid_half_px{3};
     /// Cap on COM shift from prediction (px).
     double centroid_max_shift_px{2.0};
-    /// Optional INIT/DEFPIX-lite trusted mask (row-major, 1=ok). Empty = all.
-    std::vector<std::uint8_t> trusted_mask{};
+    /// Optional INIT/DEFPIX-lite trusted mask (row-major, 1=ok). Null = all.
+    ///
+    /// Shared, not owned: the mask is one buffer per (panel, geometry,
+    /// resolution, DEFPIX) combination and every frame in a chunk wants the
+    /// same one. Holding it by value copied 18.1 MB per frame per thread on
+    /// an Eiger 16M, for a buffer no consumer mutates -- every one of them
+    /// reads it through a `const std::vector<std::uint8_t>*`.
+    ///
+    /// This is a memory fix, not a speed fix: it cut peak RSS 2650 -> 2276
+    /// MB (-14%) on a 100-frame run, while an interleaved A/B put the wall
+    /// time within 0.5%, inside noise.
+    std::shared_ptr<const std::vector<std::uint8_t>> trusted_mask{};
     int trusted_width{0};
-    /// DEFPIX mask (row-major, 1 = ok, ``trusted_width`` wide): a rejected
-    /// pixel under the peak rejects the reflection, as a masked one does.
+    /// DEFPIX mask (row-major, 1 = ok, ``trusted_width`` wide). Masked peak
+    /// pixels are skipped; the spot is omitted only when no valid peak
+    /// pixel remains.
     std::shared_ptr<const std::vector<std::uint8_t>> defpix_mask{};
+    /// Smallest fraction of the peak box that must be unmasked for the slice
+    /// to be kept and measured by the profile column alone. At 1.0 a single
+    /// masked peak pixel omits the slice, which is the historical
+    /// MOSFLM-strict behaviour and the default until the lever is measured.
+    /// Below 1.0 the clipped box is kept with
+    /// :attr:`MeasObservation::summation_invalid` set.
+    double min_valid_peak_frac{1.0};
     /// Aperture correction: intensities are divided by the fraction of the
     /// spot's flux the peak box encloses at that position (unset: none).
     std::optional<ApertureMap> aperture{};
@@ -143,8 +216,25 @@ struct MeasObservation : IntegratedReflection {
     double xobs_px{std::numeric_limits<double>::quiet_NaN()};
     double yobs_px{std::numeric_limits<double>::quiet_NaN()};
     bool overlapped{false};
-    /// Peak pixels that were masked (−1) or overloaded (−2); masked ⇒ !ok.
+    /// Peak pixels that were masked (DEFPIX-untrusted or −1).
+    ///
+    /// A masked peak pixel used to force ``!ok``, which omitted the slice
+    /// before either integrator saw it. On an Eiger that is a module-gap
+    /// cull: 9.1% of thaumatin's predicted slices, 1.04 M of them, all on
+    /// the gap bands (``doc/PL_XDS_PAIRED_PLAN_20261206.md`` §2). Summation
+    /// genuinely cannot measure such a box, but the profile fit can -- it
+    /// fits over the valid pixels and rescales by ΣP/ΣP²|valid -- so the box
+    /// is now kept when the valid fraction clears
+    /// :attr:`MeasurementBoxSettings::min_valid_peak_frac`, with
+    /// :attr:`summation_invalid` set to say the summation column is not
+    /// usable for it.
     int n_masked{0};
+    /// Peak pixels actually summed (not masked, not overloaded).
+    int n_valid_peak{0};
+    /// Set when the box is clipped enough that only the profile column is
+    /// trustworthy. ``ok`` stays true: the slice is measurable, just not by
+    /// summation.
+    bool summation_invalid{false};
     int n_overload{0};
     int n_bg_rejected{0};
     int box_half_px{0};
@@ -173,6 +263,10 @@ struct SpotExtent {
     std::size_t n_spots{0};
     /// Peak-box half-width to integrate with: ⌈2·mean(σ)⌉ + 1 px.
     int half_box{0};
+    /// Largest regional half-box (detector-corner σ); 0 if no grid.
+    int half_box_max{0};
+    /// Largest regional mean(σ) in px; 0 if no grid.
+    double sigma_max{0.0};
 };
 
 /**
@@ -232,11 +326,46 @@ public:
     [[nodiscard]] std::optional<SpotExtent> result() const;
     /// Bin the spots by distance from this axis line (before :meth:`add`), for :meth:`aperture`.
     void set_axis(const RotationAxisLine& axis, int width, int height);
-    /// Fraction of the flux a ±``half_box`` box encloses, by distance from
-    /// the rotation axis; the total is the average spot summed to
-    /// ``window_half − 3`` px (the ring beyond is its background).
-    /// ``std::nullopt`` if too few strong spots or no axis was set.
+    /// Also bin spots onto an ``nx`` × ``ny`` detector grid for a 2D aperture
+    /// surface and regional σ (call after :meth:`set_axis`).
+    void set_grid(int nx, int ny, int width, int height);
+    /// Also bin spots by distance from the beam centre (px), for
+    /// :meth:`sigma_radial` (call before :meth:`add`).
+    void set_beam_radial(double beam_col, double beam_row, int nbins, double r_max);
+    /// Spot σ against distance from the beam centre; ``std::nullopt`` unless
+    /// :meth:`set_beam_radial` was called and enough strong spots arrived.
+    [[nodiscard]] std::optional<RadialSigmaMap> sigma_radial() const;
+    /// Fraction of the flux a ±``half_box`` box encloses. Uses the 2D grid
+    /// when set, otherwise radial bins from the rotation axis. The total is
+    /// the average spot summed to ``window_half − 3`` px (the ring beyond is
+    /// its background). ``std::nullopt`` if too few strong spots.
     [[nodiscard]] std::optional<ApertureMap> aperture(int half_box) const;
+    /// Like :meth:`aperture`, but each detector tile uses its own peak
+    /// half-box so the correction matches per-spot integrate sizing.
+    [[nodiscard]] std::optional<ApertureMap> aperture(
+        const HalfBoxMap& half_boxes
+    ) const;
+    /// Peak half-box per detector tile (same grid as :meth:`set_grid`).
+    [[nodiscard]] std::optional<HalfBoxMap> half_box_map() const;
+    /// Fill the unsampled tiles of :meth:`half_box_map` by scaling the
+    /// nearest measured tile along the beam-divergence gradient, instead of
+    /// copying its value flat.
+    ///
+    /// The strong spots the map is built from sit at low resolution -- on
+    /// thaumatin 1797 of them over 25 frames -- so the outer tiles are not
+    /// sampled and inherit an inner tile's box unchanged, with no radial
+    /// growth at all. An angular spread sigma_D subtends sigma_D * |r|
+    /// perpendicular to the diffracted beam, and the detector is inclined to
+    /// that beam by 2theta, so the radial footprint on the panel is
+    /// sigma_D * |r| / cos(2theta) = sigma_D * |r|^2 / D. Only the ratio of
+    /// that term between two tiles is used, so sigma_D itself cancels --
+    /// which matters here, because PL's sigma_D is back-derived from the
+    /// measured spot sigma by AUTOSIGMA and so carries no independent
+    /// information about the box.
+    ///
+    /// Requires :meth:`set_beam_radial` for the beam centre. Passing a
+    /// non-positive distance or pixel size leaves the flat copy in place.
+    void set_divergence_gradient(double distance_mm, double pixel_mm);
 
 private:
     struct Acc {
@@ -250,9 +379,22 @@ private:
     double threshold_frac_;
     std::size_t min_spots_;
     Acc all_;
-    std::vector<Acc> bins_;  ///< By distance from the rotation axis.
+    std::vector<Acc> bins_;  ///< Radial bins by distance from the axis.
+    std::vector<Acc> grid_;  ///< ``ny_ * nx_`` detector tiles.
+    std::vector<Acc> radial_;  ///< Equal-width bins of beam-centre radius.
+    double rad_bx_{0.0};
+    double rad_by_{0.0};
+    double rad_max_{0.0};
+    int nx_{0};
+    int ny_{0};
+    int det_w_{0};
+    int det_h_{0};
     std::optional<RotationAxisLine> axis_;
     double max_distance_{1.0};
+    /// Crystal-to-detector distance and pixel size for the divergence
+    /// gradient; <= 0 keeps the historical flat fill.
+    double div_distance_mm_{0.0};
+    double div_pixel_mm_{0.0};
     [[nodiscard]] double enclosed_fraction(const Acc& acc, int half_box) const;
 };
 
