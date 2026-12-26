@@ -22,13 +22,6 @@ struct Profile3dSettings {
     double fallback_sigma_phi_frames{1.0};
     int n_bins_x{5};
     int n_bins_y{5};
-    /// Rings of 2theta (8 deg wide) learned after the tiles, as a tile's
-    /// fallback before the global profile -- the 2D fitter's scheme
-    /// (StandardProfile.cpp, ``kRings``). Spot shape varies mainly with
-    /// radius, and the global profile is dominated by sharp low-angle
-    /// spots, so an under-populated outer tile is better served by its ring
-    /// than by the whole detector. 0 disables the tier.
-    int n_rings{6};
     /// Extra constant-φ term on the background plane (``bg += d·Δφ``).
     bool use_phi_bg{true};
     bool prefer_profile{true};
@@ -75,8 +68,10 @@ struct Profile3dObservation {
     int npix_bg{};
     int nphi{};
     int profile_region{-1};
-    /// Tier that supplied the fitted shape: 0 tile, 1 ring of 2theta,
-    /// 2 global (or Gaussian seed). -1 when no profile was fitted.
+    /// Tier that supplied the fitted shape: 0 the reflection's own NMASKS
+    /// tile, 2 the global profile because that tile was short of learners.
+    /// (1 was a ring-of-2theta tier, measured and rejected -- see 19.8.)
+    /// -1 when no profile was fitted.
     int profile_slot{-1};
     bool ok{false};
     bool profile_ok{false};
