@@ -2736,6 +2736,19 @@ void run_process_profile_3d(
         }
         std::cout << "; profile fitted " << n_prof << " / " << obs.size()
                   << " (min_learners " << s3.min_learners << ")\n";
+        // Which tier supplied each shape. "profile fitted" above counts only
+        // the reflections that avoided summation fallback; it says nothing
+        // about whether the shape was the tile's own or the whole detector's.
+        // At min_learners = 1000 most tiles are starved and fall back, which
+        // is why 19.4b's reading of that line was too generous (19.8).
+        std::array<std::size_t, 3> by_slot{};
+        for (const auto& o : obs) {
+            if (o.profile_ok && o.profile_slot >= 0 && o.profile_slot < 3) {
+                ++by_slot[static_cast<std::size_t>(o.profile_slot)];
+            }
+        }
+        std::cout << "  PROFILE 3D: shape from tile " << by_slot[0]
+                  << ", global " << by_slot[2] << '\n';
     }
 }
 

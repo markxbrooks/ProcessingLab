@@ -1816,13 +1816,16 @@ In order of measured size:
   2. DONE, neutral: per-peak_half profile grouping (19.4b).
   3. DONE, -0.0066: the batch-header phi range, which had left every 3D
      merge unscaled (19.7).
-  4. Whatever still separates 0.2422 from the 2D path's 0.2093. Box size,
-     the regional map, neighbour overlap and the learner's zero-clip and
-     peak normalisation (19.5a) are all excluded by measurement. The outer
-     shell is where the arms differ most, so resolution-dependent profiles
-     are the strongest untried candidate.
-  5. A non-planar background near the beam centre (19.2, last paragraph).
-  6. Geometry refinement for the 3D path is now inherited from the 2D
+  4. REJECTED: resolution-dependent profiles, and finer spot-shape
+     conditioning of any kind -- Rfree is monotonic in min_learners, the
+     coarser the better (19.8).
+  5. Whatever still separates 0.2422 from the 2D path's 0.2093. Box size,
+     the regional map, neighbour overlap, the learner's zero-clip and peak
+     normalisation (19.5a) and now profile conditioning (19.8) are all
+     excluded by measurement. The remaining untried candidates are the
+     background model and geometry refinement tuned for 3D, below.
+  6. A non-planar background near the beam centre (19.2, last paragraph).
+  7. Geometry refinement for the 3D path is now inherited from the 2D
      branch's postrefinement. It has never been tuned for 3D.
 
 PROFILE 3D is now usable. Any comparison of it with the 2D path must still
@@ -1907,4 +1910,91 @@ the discipline 19.1 states. The paired smoke run shows the cost: the 2D arm
 merged in P 41 21 2 and the 3D arm in P 4 2 2. The script now forces
 `CHOOSE SPACEGROUP P 41 21 2` by default, with `-g` to override and `-g ''`
 to restore the old behaviour for other data.
+
+
+### 19.8 Resolution-dependent 3D profiles: built, measured, rejected
+
+19.6 item 4 named resolution-dependent profiles the strongest untried
+candidate, on the shell evidence: the 3D arm's outer shell carries lower
+I/sigma and CC(1/2) than the 2D arm's at comparable completeness and
+multiplicity, which points at shape mismatch rather than missing
+observations.
+
+**What was built.** The 2D fitter's own scheme, not a new one: six 8-degree
+rings of 2theta as slots after the NMASKS tiles, so a tile short of
+learners falls back to its ring before the global profile
+(StandardProfile.cpp:335, `kRings`). Each strong spot feeds its tile, its
+ring and the global profile, so nothing is partitioned and the global
+profile keeps every learner it had. The tier is resolved per reflection,
+not per tile, because 2theta varies across a tile.
+
+**A diagnostic first, and it corrects 19.4b.** Counting which tier supplied
+each shape:
+
+    PROFILE 3D: shape from tile 3120, ring 8844, global 53492 (rings 6)
+
+19.4b read `profile fitted 65456 / 67290` as "min_learners = 1000 does not
+starve the split". That reading was too generous: "fitted" only means a
+reflection avoided summation fallback. Broken out, **82% were using the
+global profile** -- so the per-tile conditioning the 3D path advertises has
+been almost entirely inoperative since it was written. Without the ring
+tier it is 95% (tile 3120, global 62336).
+
+**Measured, 100 frames, 1.50 A, forced P41212, four shared free sets.** The
+2D arm reproduced at 0.2093 in three consecutive runs and is the control;
+it was dropped from the last arm to save four refinements.
+
+    arm                        tile/ring/global   Rfree    I/sigma all.out  CC12 out
+    PL 2D (control)                   --          0.2093   4.60 / 1.00      0.535
+    3D, ml=1000, no rings             5/--/95     0.2422   3.90 / 0.50      0.385
+    3D, ml=1000, rings              5/13/82       0.2423   3.90 / 0.50      0.373
+    3D, ml=40,   rings             38/11/51       0.2427   4.20 / 0.70      0.370
+    3D, ml=8,    rings             54/27/18       0.2442   4.10 / 0.60      0.394
+
+**Two findings, both negative.**
+
+  1. The ring tier is a no-op at the shipped threshold: +0.0001, per-set
+     deltas 0.0000/+0.0001/+0.0005/-0.0001, mixed sign. It cannot be
+     otherwise -- it reached 13.5% of reflections.
+  2. Rfree is **monotonic in min_learners**: the coarser the conditioning,
+     the better. There is no interior optimum, and the shipped 1000 is the
+     best of the three. A 3D profile that is effectively global for 82% of
+     reflections beats every finer alternative tested.
+
+**The proxies disagree, for the fifth time.** At ml=8 the merging
+statistics all improve -- I/sigma 3.90 -> 4.10, outer 0.50 -> 0.60, R-meas
+0.167 -> 0.163, outer CC(1/2) 0.373 -> 0.394 -- while Rfree gets worse in
+4/4 sets. This is the overfitting signature rather than a contradiction:
+eight learners for a 245-cell profile (5 x 7 x 7 at peak_half 3) let the
+shape track noise, which makes symmetry-related observations agree with
+each other better while being a worse estimator of the true intensity.
+Internal consistency up, external validity down. Note that I/sigma peaks at
+ml=40, where Rfree ranks second worst of the three -- a reviewer ranking on
+I/sigma would pick the wrong arm.
+
+**REVERTED**, on a different basis from 19.4b's grouping. That one was
+exactly neutral AND removed a latent defect (reflections silently dropped
+from profile fitting). The ring tier is neutral but removes nothing: the
+threshold series contradicts its premise, since finer conditioning is
+harmful here, so a finer fallback is not a fix. The revert reproduces the
+baseline MTZ byte for byte (49194e3a4ce5c1f94c34d761c8cb9f40), so the
+0.2422 arm stands unremeasured.
+
+**KEPT:** the tier counter, reduced to tile-vs-global. It changed what
+19.4b's log line means and should be reproducible rather than a one-off
+from a reverted branch. It adds no behaviour.
+
+**What this rules out.** Spot-shape conditioning is not where the 3D gap
+lives. The 2D path genuinely benefits from tile-and-ring conditioning; the
+3D path does not, at any threshold tested. Together with 19.2-19.5a this
+excludes box size, the regional map, neighbour overlap, the learner's
+zero-clip and normalisation, profile grouping, and now resolution
+dependence. A review proposed a smooth low-parameter shape adjustment in
+2theta as a lower-variance alternative to six discrete rings; the
+monotonicity above argues against it, since the data do not reward finer
+shape conditioning in any form, but it has not been measured. Testing it
+should begin with the held-out residual check that review asked for -- and
+that needs instrumentation: profile_fit.csv carries the right columns
+(`gof`, `source`, `nlearn`, `holdout_eval`) but the 3D run emits only its
+header, because the 2D fitter alone populates it.
 

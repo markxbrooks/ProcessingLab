@@ -499,6 +499,11 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
     std::vector<std::vector<double>> profiles(
         static_cast<std::size_t>(n_regions)
     );
+    // Whether a tile was served by the global profile for want of learners.
+    // Reported per reflection: "profile fitted" alone does not distinguish a
+    // tile-specific shape from the global one, and at min_learners = 1000
+    // most tiles fall back (19.8).
+    std::vector<bool> region_global(static_cast<std::size_t>(n_regions), false);
     for (int r = 0; r < n_regions; ++r) {
         if (region_nlearn[static_cast<std::size_t>(r)] >= settings.min_learners) {
             profiles[static_cast<std::size_t>(r)] =
@@ -506,6 +511,7 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
             normalize_profile(profiles[static_cast<std::size_t>(r)]);
         } else {
             profiles[static_cast<std::size_t>(r)] = global_profile;
+            region_global[static_cast<std::size_t>(r)] = true;
         }
     }
 
@@ -527,6 +533,7 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
             box.col0, box.row0, box.width, box.height, n_bins_x, n_bins_y
         );
         obs.profile_region = reg;
+        obs.profile_slot = region_global[static_cast<std::size_t>(reg)] ? 2 : 0;
         const auto& profile = profiles[static_cast<std::size_t>(reg)];
         const int cphi = nphi / 2;
 
