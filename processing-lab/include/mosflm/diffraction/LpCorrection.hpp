@@ -38,7 +38,7 @@ namespace mosflm::diffraction {
 /// Minimum σ after an LP correction (matches the pre-LP variance floor of
 /// 1.0 used by the summation / box integrators). Applying the floor only
 /// before multiplying by ``1/(L·P)`` lets near-beam spots undo it.
-inline constexpr double kPostLpSigmaFloor = 1e-6;  // EXPERIMENT 19.12
+inline constexpr double kPostLpSigmaFloor = 1.0;
 
 /// Clamp ``sigma`` to at least :data:`kPostLpSigmaFloor` after LP.
 inline void floor_sigma_post_lp(double& sigma) {
