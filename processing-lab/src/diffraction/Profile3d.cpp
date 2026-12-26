@@ -499,6 +499,11 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
     std::vector<std::vector<double>> profiles(
         static_cast<std::size_t>(n_regions)
     );
+    // Whether a tile was served by the global profile for want of learners.
+    // Reported per reflection: "profile fitted" alone does not distinguish a
+    // tile-specific shape from the global one, and at min_learners = 1000
+    // most tiles fall back (19.8).
+    std::vector<bool> region_global(static_cast<std::size_t>(n_regions), false);
     for (int r = 0; r < n_regions; ++r) {
         if (region_nlearn[static_cast<std::size_t>(r)] >= settings.min_learners) {
             profiles[static_cast<std::size_t>(r)] =
@@ -506,6 +511,7 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
             normalize_profile(profiles[static_cast<std::size_t>(r)]);
         } else {
             profiles[static_cast<std::size_t>(r)] = global_profile;
+            region_global[static_cast<std::size_t>(r)] = true;
         }
     }
 
@@ -527,6 +533,7 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
             box.col0, box.row0, box.width, box.height, n_bins_x, n_bins_y
         );
         obs.profile_region = reg;
+        obs.profile_slot = region_global[static_cast<std::size_t>(reg)] ? 2 : 0;
         const auto& profile = profiles[static_cast<std::size_t>(reg)];
         const int cphi = nphi / 2;
 
@@ -594,6 +601,43 @@ std::vector<Profile3dObservation> Profile3dFitter::fit(
         obs.pkratio =
             std::fabs(obs.summation_intensity - iprf) /
             std::max(std::fabs(iprf), 1.0);
+
+        // MOSFLM PKRATIO over the peak voxels, the 2D fitter's definition
+        // (StandardProfile.cpp:920) so the two paths compare directly: the
+        // per-voxel model is bg + I*P/sumP, and VARTOT is the Poisson
+        // expectation |bg under the peak| + |I|. Diagnostic only -- nothing
+        // downstream reads it, so no intensity depends on this block.
+        {
+            const double k_fit = iprf / pr_1;
+            double peakvar = 0.0;
+            for (int iphi = 0; iphi < nphi; ++iphi) {
+                const double dphi = static_cast<double>(iphi - cphi);
+                for (int dr = -peak_half; dr <= peak_half; ++dr) {
+                    for (int dc = -peak_half; dc <= peak_half; ++dc) {
+                        if (!box.is_valid(iphi, dr, dc) ||
+                            !voxel_trusted(settings, box, dc, dr)) {
+                            continue;
+                        }
+                        const std::size_t idx =
+                            peak_index(iphi, dr, dc, peak_half, nphi);
+                        const double b = pr.bg.at(
+                            static_cast<double>(dc), static_cast<double>(dr),
+                            dphi
+                        );
+                        const double delta =
+                            static_cast<double>(box.at(iphi, dr, dc)) -
+                            (b + k_fit * profile[idx]);
+                        peakvar += delta * delta;
+                    }
+                }
+            }
+            const double vartot = std::max(
+                1.0,
+                std::fabs(bg_under) + std::fabs(obs.summation_intensity)
+            );
+            obs.profile_gof = std::sqrt(peakvar / vartot);
+            obs.bg_mean = bg_mean;
+        }
         obs.profile_ok = true;
         if (settings.prefer_profile &&
             obs.pkratio <= settings.max_pkratio_for_profile) {

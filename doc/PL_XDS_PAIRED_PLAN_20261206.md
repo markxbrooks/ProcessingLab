@@ -1816,13 +1816,25 @@ In order of measured size:
   2. DONE, neutral: per-peak_half profile grouping (19.4b).
   3. DONE, -0.0066: the batch-header phi range, which had left every 3D
      merge unscaled (19.7).
-  4. Whatever still separates 0.2422 from the 2D path's 0.2093. Box size,
-     the regional map, neighbour overlap and the learner's zero-clip and
-     peak normalisation (19.5a) are all excluded by measurement. The outer
-     shell is where the arms differ most, so resolution-dependent profiles
-     are the strongest untried candidate.
-  5. A non-planar background near the beam centre (19.2, last paragraph).
-  6. Geometry refinement for the 3D path is now inherited from the 2D
+  4. REJECTED: resolution-dependent profiles, and finer spot-shape
+     conditioning of any kind -- Rfree is monotonic in min_learners, the
+     coarser the better (19.8).
+  5. Whatever still separates 0.2422 from the 2D path's 0.2093. Box size,
+     the regional map, neighbour overlap, the learner's zero-clip and peak
+     normalisation (19.5a), profile conditioning (19.8) and -- per 19.10 --
+     the profile SHAPE itself are all excluded by measurement: at matched
+     I/sigma the 3D fit residual equals the 2D path's. What remains is the
+     background model and sigma estimation, below.
+  6. A non-planar background near the beam centre (19.2, last paragraph).
+     The phi-slope term is measured and neutral (19.9); the curvature is
+     not, and is the strongest remaining candidate.
+  7. Sigma estimation (19.10, 19.11). Still the candidate: gof has no
+     sigma in it, and the 3D arm reports I/sigma 3.90 vs 2D's 4.60 and
+     R-pim 0.101 vs 0.083 on MORE observations, with Aimless fitting it
+     ISa 18.7 vs 16.6. 19.11 tried the pre-LP variance floor and found it
+     inert -- kPostLpSigmaFloor (LpCorrection.hpp:41) is the binding one,
+     and it is SHARED by both paths, so testing it needs both arms.
+  8. Geometry refinement for the 3D path is now inherited from the 2D
      branch's postrefinement. It has never been tuned for 3D.
 
 PROFILE 3D is now usable. Any comparison of it with the 2D path must still
@@ -1907,4 +1919,287 @@ the discipline 19.1 states. The paired smoke run shows the cost: the 2D arm
 merged in P 41 21 2 and the 3D arm in P 4 2 2. The script now forces
 `CHOOSE SPACEGROUP P 41 21 2` by default, with `-g` to override and `-g ''`
 to restore the old behaviour for other data.
+
+
+### 19.8 Resolution-dependent 3D profiles: built, measured, rejected
+
+19.6 item 4 named resolution-dependent profiles the strongest untried
+candidate, on the shell evidence: the 3D arm's outer shell carries lower
+I/sigma and CC(1/2) than the 2D arm's at comparable completeness and
+multiplicity, which points at shape mismatch rather than missing
+observations.
+
+**What was built.** The 2D fitter's own scheme, not a new one: six 8-degree
+rings of 2theta as slots after the NMASKS tiles, so a tile short of
+learners falls back to its ring before the global profile
+(StandardProfile.cpp:335, `kRings`). Each strong spot feeds its tile, its
+ring and the global profile, so nothing is partitioned and the global
+profile keeps every learner it had. The tier is resolved per reflection,
+not per tile, because 2theta varies across a tile.
+
+**A diagnostic first, and it corrects 19.4b.** Counting which tier supplied
+each shape:
+
+    PROFILE 3D: shape from tile 3120, ring 8844, global 53492 (rings 6)
+
+19.4b read `profile fitted 65456 / 67290` as "min_learners = 1000 does not
+starve the split". That reading was too generous: "fitted" only means a
+reflection avoided summation fallback. Broken out, **82% were using the
+global profile** -- so the per-tile conditioning the 3D path advertises has
+been almost entirely inoperative since it was written. Without the ring
+tier it is 95% (tile 3120, global 62336).
+
+**Measured, 100 frames, 1.50 A, forced P41212, four shared free sets.** The
+2D arm reproduced at 0.2093 in three consecutive runs and is the control;
+it was dropped from the last arm to save four refinements.
+
+    arm                        tile/ring/global   Rfree    I/sigma all.out  CC12 out
+    PL 2D (control)                   --          0.2093   4.60 / 1.00      0.535
+    3D, ml=1000, no rings             5/--/95     0.2422   3.90 / 0.50      0.385
+    3D, ml=1000, rings              5/13/82       0.2423   3.90 / 0.50      0.373
+    3D, ml=40,   rings             38/11/51       0.2427   4.20 / 0.70      0.370
+    3D, ml=8,    rings             54/27/18       0.2442   4.10 / 0.60      0.394
+
+**Two findings, both negative.**
+
+  1. The ring tier is a no-op at the shipped threshold: +0.0001, per-set
+     deltas 0.0000/+0.0001/+0.0005/-0.0001, mixed sign. It cannot be
+     otherwise -- it reached 13.5% of reflections.
+  2. Rfree is **monotonic in min_learners**: the coarser the conditioning,
+     the better. There is no interior optimum, and the shipped 1000 is the
+     best of the three. A 3D profile that is effectively global for 82% of
+     reflections beats every finer alternative tested.
+
+**The proxies disagree, for the fifth time.** At ml=8 the merging
+statistics all improve -- I/sigma 3.90 -> 4.10, outer 0.50 -> 0.60, R-meas
+0.167 -> 0.163, outer CC(1/2) 0.373 -> 0.394 -- while Rfree gets worse in
+4/4 sets. This is the overfitting signature rather than a contradiction:
+eight learners for a 245-cell profile (5 x 7 x 7 at peak_half 3) let the
+shape track noise, which makes symmetry-related observations agree with
+each other better while being a worse estimator of the true intensity.
+Internal consistency up, external validity down. Note that I/sigma peaks at
+ml=40, where Rfree ranks second worst of the three -- a reviewer ranking on
+I/sigma would pick the wrong arm.
+
+**REVERTED**, on a different basis from 19.4b's grouping. That one was
+exactly neutral AND removed a latent defect (reflections silently dropped
+from profile fitting). The ring tier is neutral but removes nothing: the
+threshold series contradicts its premise, since finer conditioning is
+harmful here, so a finer fallback is not a fix. The revert reproduces the
+baseline MTZ byte for byte (49194e3a4ce5c1f94c34d761c8cb9f40), so the
+0.2422 arm stands unremeasured.
+
+**KEPT:** the tier counter, reduced to tile-vs-global. It changed what
+19.4b's log line means and should be reproducible rather than a one-off
+from a reverted branch. It adds no behaviour.
+
+**What this rules out.** Spot-shape conditioning is not where the 3D gap
+lives. The 2D path genuinely benefits from tile-and-ring conditioning; the
+3D path does not, at any threshold tested. Together with 19.2-19.5a this
+excludes box size, the regional map, neighbour overlap, the learner's
+zero-clip and normalisation, profile grouping, and now resolution
+dependence. A review proposed a smooth low-parameter shape adjustment in
+2theta as a lower-variance alternative to six discrete rings; the
+monotonicity above argues against it, since the data do not reward finer
+shape conditioning in any form, but it has not been measured. Testing it
+should begin with the held-out residual check that review asked for -- and
+that needs instrumentation: profile_fit.csv carries the right columns
+(`gof`, `source`, `nlearn`, `holdout_eval`) but the 3D run emits only its
+header, because the 2D fitter alone populates it.
+
+
+### 19.9 The phi-dependent background term: measured, neutral, left as shipped
+
+19.5 item 4 and 19.6 item 6 both named the background. `use_phi_bg` adds a
+fourth parameter to the shoebox background fit, a linear slope in phi
+(`bg += d*dphi`, Profile3d.cpp:126, 3 parameters -> 4).
+`Profile3dSettings` defaults it TRUE; the 3D path has overridden it to
+FALSE since 250f56d ("Pre Isosurface State refactor"), a bulk commit with
+no recorded rationale and no measurement.
+
+**Predicted null before refining, from the integrated intensities:**
+
+    phi_bg OFF   mean I 7.7988   mean IPR 8.1651
+    phi_bg ON    mean I 7.7990   mean IPR 8.1641
+
+A change of about 0.01% -- two orders of magnitude smaller than the
+per-peak_half grouping (19.4b), which altered ~9% of profile intensities
+and still came out identical to four decimals.
+
+**Measured, same conditions as 19.7-19.8:**
+
+    arm                   free    s101    s202    s303    Rfree
+    phi_bg OFF (shipped)  0.2361  0.2378  0.2501  0.2448  0.2422
+    phi_bg ON             0.2361  0.2377  0.2504  0.2447  0.2422
+
+Identical to four decimals; per-set deltas 0.0000/-0.0001/+0.0003/-0.0001,
+mixed sign. Outer CC(1/2) 0.385 -> 0.396, every other statistic unchanged.
+
+The reason is physical rather than a bug: the shoebox spans five adjacent
+0.15-degree frames, so a LINEAR background slope across 0.75 degrees of a
+smooth background is very nearly zero. The fourth parameter has almost
+nothing to fit.
+
+**LEFT AS SHIPPED (false)**, on the 19.5a basis: exactly neutral, removes
+no defect, and a null result does not justify changing behaviour. The
+override is now commented with this measurement so it is not re-run blind,
+and the asymmetry with the struct default is explained rather than silent.
+
+**This does not close out "background" as a category.** 19.2's finding is a
+NON-PLANAR background near the beam centre -- curvature that a plane cannot
+follow whichever way this flag is set. Testing that needs a background
+model that can curve, which is real work rather than a flag flip, and it
+remains the strongest mechanism-backed candidate: unlike every shape lever
+rejected in 19.3-19.8, it is a bias source rather than a variance one,
+which fits a gap that has survived every variance-side change.
+
+
+### 19.10 Per-reflection fit residuals: the 3D profile is not the problem
+
+Built because 19.3-19.9 had rejected every shape lever without localising
+what remained, and because a review asked for the held-out residual check
+that `profile_fit.csv` has columns for but the 3D path never populated.
+
+**What was added.** `Profile3dObservation::profile_gof`, the MOSFLM PKRATIO
+over the 3D peak voxels -- `sqrt(PEAKVAR / VARTOT)` with the per-voxel model
+`bg + I*P/sumP` and `VARTOT = |bg under the peak| + |I_sum|`. Deliberately
+the 2D fitter's own definition (StandardProfile.cpp:920) so the two paths'
+residuals compare directly. Written to `profile3d_fit.csv`, one row per
+reflection, with 2theta, d, the rocking-curve phase within the frame, the
+profile tier, and both intensity columns. Diagnostic only: the 100-frame 3D
+MTZ is unchanged at 49194e3a4ce5c1f94c34d761c8cb9f40.
+
+**A confound that nearly became a finding.** Binned by resolution the
+residual looks damning -- 3D gof 3.76 beyond 6 A against the 2D path's 1.16,
+converging to ~0.99 past 2 A. It is an artifact. For a fixed FRACTIONAL
+model error, PEAKVAR scales as I^2 and VARTOT as I, so **gof scales as
+sqrt(I)**, and the 2D rows are per-slice (median I/sigma 2.5) where the 3D
+rows are per-reflection (12.6). The scaling is confirmed in the data itself:
+3D gof 1.725 / 3.486 / 6.775 at I/sigma 8-16 / 16-32 / >32, i.e. doubling
+I/sigma doubles gof, with a floor at 1 where Poisson noise dominates.
+
+**At matched I/sigma the two paths are indistinguishable:**
+
+    I/sigma      n 3D   gof 3D     n 2D   gof 2D   ratio
+    0.5-1        8152    0.990    51166    0.950    1.04
+    1-2         12885    0.989    56262    0.978    1.01
+    2-4         10366    1.036    25102    1.039    1.00
+    4-8          7467    1.147    14425    1.198    0.96
+    8-16         4329    1.725     6157    1.852    0.93
+    16-32        1818    3.486     1521    3.544    0.98
+    >32           256    6.775       84    7.334    0.92
+
+The 3D profile fits as well as the 2D one, and slightly BETTER on the
+strongest spots. **Profile misfit is excluded as the cause of the 0.0329
+gap**, which retrospectively explains 19.3-19.8: every one of those levers
+refined a model that was not what was wrong.
+
+**One real signal, small.** Restricted to I/sigma > 4, the residual is
+elevated for reflections whose maximum falls in the first tenth of a frame:
+
+    phase    0.0-0.1  0.1-0.2  0.2-0.3  0.3-0.4  ...  0.9-1.0
+    gof        1.634    1.466    1.331    1.287        1.328
+
+1.634 against ~1.30 elsewhere, a 25% elevation in 10% of reflections. Worth
+noting rather than chasing: the effect is confined to one phase bin and the
+levers that could address it (NADD, the phi window) are cheap to try.
+
+**Where this leaves the search.** If the shape fits and the intensities are
+still worse, the remaining candidates are not the profile:
+
+  1. The background. DIALS defaults to a GLM with Poisson counts; PL fits a
+     least-squares plane. 19.2's non-planar background near the beam centre
+     is unaddressed and is a BIAS source, which is what survives every
+     variance-side change. Strongest candidate.
+  2. Sigma estimation. gof does not use sigma, so a well-fitted peak with a
+     misestimated error looks perfect here and still reweights refinement
+     wrongly. The 3D arm reports lower I/sigma (3.90 vs 4.60) and higher
+     R-pim (0.101 vs 0.083) than the 2D arm on MORE observations, and
+     Aimless fits it a different error model (ISa 18.7 vs 16.6). Untested.
+
+**On Kabsch coordinates.** XDS and DIALS both map pixels into (eps1, eps2,
+eps3) on the Ewald sphere before learning reference profiles; PL's 3D fitter
+learns on a raw detector-pixel x frame grid. That difference is real but
+already measured, in PL_3D_EWALD_PROFILE_PLAN.md: section 8.3 found
+sigma(eps3) flat to 1.08x over the inner 20 degrees exactly as sigma_M/zeta
+predicts but ramping 3x beyond 18 degrees, section 8.4 concluded a 3D
+profile built in those coordinates "would learn PL's positional error as
+though it were spot shape", and section 9 built the eps3-slabbed profile and
+measured it +0.0004 Rfree at 5.0 sigma, worse in 4/4 sets at both cutoffs,
+with the damage largest at the inner shells. The transform is not the next
+step while PL's radial positional residual is 0.98 px against XDS's flat
+0.45-0.51.
+
+
+### 19.11 The sigma floor: a real asymmetry, inert, and a diagnosis got wrong
+
+19.10 named sigma estimation as the candidate its own residual work could
+not see, `gof` having no sigma in it. The circumstantial case was three
+independent indications: the 3D arm reports I/sigma 3.90 against the 2D
+arm's 4.60 and R-pim 0.101 against 0.083 on MORE observations, and Aimless
+fits it a different error model (ISa 18.7 vs 16.6).
+
+**What the code comparison found.** Expanded algebraically, the two paths'
+profile variances are the same expression -- peak term
+`(SP)^2 (SP^2 b + k_fit SP^3) / (SP^2)^2`, background term
+`(SP)^2 (SP/SP^2)^2 |bg| / n_bg` -- with exactly two differences:
+
+    term                       2D                    3D
+    negative-amplitude clamp   max(k_fit, 0)         none
+    variance floor             1e-6                  1.0
+
+and the 2D path carries a note at StandardProfile.cpp:889 recording that it
+DROPPED that same unit floor on purpose, because "a floor of 1 per slice
+inflates sigma of weak reflections". `profile3d_fit.csv` showed the 3D floor
+pinning SIGIPR for 20,996 of 65,456 reflections, 32.1%. The two differences
+belong together -- 2D's clamp exists so a negative k cannot cancel the
+background term and drive var to the floor -- so both were changed, making
+the block term for term identical to the 2D path's.
+
+**Measured: a no-op, and not by a small margin.**
+
+    arm                    free    s101    s202    s303    Rfree
+    3D baseline            0.2361  0.2378  0.2501  0.2448  0.2422
+    3D, floor removed      0.2361  0.2378  0.2501  0.2448  0.2422
+
+Identical in all four sets AND in every merging statistic. That uniformity
+is not a result, it is a symptom: `process.mtz` is byte identical
+(49194e3a4ce5c1f94c34d761c8cb9f40), with zero differing values in SIGIPR,
+IPR or SIGI.
+
+**Why, and the correction.** There is a SECOND floor, and it is the binding
+one: `kPostLpSigmaFloor = 1.0` (LpCorrection.hpp:41), applied AFTER the LP
+correction, in BOTH paths (Profile3d.cpp:744, ProcessPipeline.cpp:1720). LP
+multiplies sigma by `corr <= 0.77`, so anything the pre-LP floor lifted to
+1.0 falls below 1.0 again and is re-clamped to the same value. The written
+column proves it: SIGIPR minimum is 1.000003, nothing below. Removing the
+pre-LP floor could not change one output byte.
+
+So the premise was wrong. The pre-LP asymmetry is real in the source and
+INERT, both paths ending at the same shared clamp, and the 32.1% was
+measured on the CSV's pre-LP value, which is not the data Aimless reads. At
+the floor that actually applies:
+
+    SIGIPR at the post-LP floor    3D  767 / 65456   1.2%
+                                   2D   10 / 60559   0.0%
+
+A real asymmetry, two orders of magnitude smaller than the one claimed, and
+far too small to carry 0.0329.
+
+**REVERTED**, being provably inert.
+
+**What went wrong in the reasoning**, recorded because the shape of the
+mistake is reusable: the variance formulas were checked term for term and
+the floor was then treated as the only difference, without tracing sigma
+through LP to the written column. The 20-second check that would have
+caught it -- `min(SIGIPR)` in the MTZ -- was run only after the result came
+back suspiciously clean. Byte-identical output is a stronger signal than any
+Rfree table, and it should be the FIRST thing checked on a null, not the
+last.
+
+**Sigma is not excluded, only untested.** The three indications above still
+stand and nothing here probes them. The next test is `kPostLpSigmaFloor`
+itself, which is SHARED: changing it moves the 2D arm too, so it needs both
+arms re-measured rather than a 3D-only run, and the 2D arm stops being a
+fixed control for the duration.
 
