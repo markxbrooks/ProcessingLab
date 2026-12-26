@@ -20,6 +20,8 @@
 #   -n  last frame to process       (default: 2400, the full sweep)
 #   -a  comma-separated arms        (default: xds,pl2d,pl3d)
 #   -r  comma-separated resolutions (default: 1.30,1.50)
+#   -g  space group to force in pointless (default: 'P 41 21 2';
+#       -g '' lets pointless choose, which section 19.1 forbids here)
 #   -s  skip integration: merge and refine whatever MTZs are already there
 #   -h  this help
 #
@@ -44,15 +46,22 @@ LAST=2400
 ARMS=xds,pl2d,pl3d
 CUTS=1.30,1.50
 SKIP_INTEGRATE=0
+# Section 19.1: a change that moves only sigma can flip the symmetry
+# assignment, because pointless weights symmetry-element correlations by
+# sigma -- so a 2D/3D pair can end up merged in different space groups and
+# the comparison measures the assignment, not the data. Forced by default;
+# -g '' lets pointless choose, for data that is not this thaumatin sweep.
+SG='P 41 21 2'
 
-while getopts "o:n:a:r:sh" opt; do
+while getopts "o:n:a:r:g:sh" opt; do
   case $opt in
     o) OUT=$OPTARG ;;
     n) LAST=$OPTARG ;;
     a) ARMS=$OPTARG ;;
     r) CUTS=$OPTARG ;;
+    g) SG=$OPTARG ;;
     s) SKIP_INTEGRATE=1 ;;
-    h) sed -n '2,28p' $0; exit 0 ;;
+    h) sed -n '2,30p' $0; exit 0 ;;
     *) echo "see -h" >&2; exit 2 ;;
   esac
 done
@@ -164,8 +173,10 @@ merge_arm() {  # $1 = arm, $2 = dmin
   if [[ ! -f $m/pointless.mtz ]]; then
     mkdir -p $m
     log "$arm: pointless"
+    local psel="SETTING SYMMETRY-BASED"
+    [[ -n $SG ]] && psel="CHOOSE SPACEGROUP $SG"$'\n'"$psel"
     ( cd $m && pointless HKLIN $src HKLOUT pointless.mtz > pointless.log 2>&1 \
-        <<< "SETTING SYMMETRY-BASED" ) || \
+        <<< $psel ) || \
       { log "$arm: pointless failed -- see $m/pointless.log"; return 1; }
   fi
   if [[ -f $r/scaled.mtz ]]; then log "$arm/$dmin: already merged"; return 0; fi

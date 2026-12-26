@@ -2560,6 +2560,15 @@ void run_process_profile_3d(
         const auto pr = predictor.predict(preq);
         const double mid =
             0.5 * (req.scan.phi_start_deg + req.scan.phi_end_deg);
+        // The batch header's phi range. ``append_process_result`` does this
+        // for the 2D path; this runner bypasses it, and without a range
+        // every header reads 0.000 -> 0.000, so aimless cannot place a
+        // batch in rotation: it reports "insufficient information for
+        // smooth scaling" and leaves every scale at 1.0. The 3D arm was
+        // therefore merged unscaled while the 2D arm was scaled.
+        acc.batch_scans.push_back(
+            {frame, req.scan.phi_start_deg, req.scan.phi_end_deg}
+        );
         ProcessImageStats stats;
         stats.sigmab = sigmab;
         stats.sigmar = sigmar;
