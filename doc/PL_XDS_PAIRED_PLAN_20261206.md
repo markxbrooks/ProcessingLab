@@ -1828,10 +1828,12 @@ In order of measured size:
   6. A non-planar background near the beam centre (19.2, last paragraph).
      The phi-slope term is measured and neutral (19.9); the curvature is
      not, and is the strongest remaining candidate.
-  7. Sigma estimation (19.10). gof does not use sigma, so a well-fitted
-     peak with a misestimated error is invisible to it. The 3D arm reports
-     I/sigma 3.90 vs 2D's 4.60 and R-pim 0.101 vs 0.083 on MORE
-     observations, and Aimless fits it ISa 18.7 vs 16.6. Untested.
+  7. Sigma estimation (19.10, 19.11). Still the candidate: gof has no
+     sigma in it, and the 3D arm reports I/sigma 3.90 vs 2D's 4.60 and
+     R-pim 0.101 vs 0.083 on MORE observations, with Aimless fitting it
+     ISa 18.7 vs 16.6. 19.11 tried the pre-LP variance floor and found it
+     inert -- kPostLpSigmaFloor (LpCorrection.hpp:41) is the binding one,
+     and it is SHARED by both paths, so testing it needs both arms.
   8. Geometry refinement for the 3D path is now inherited from the 2D
      branch's postrefinement. It has never been tuned for 3D.
 
@@ -2127,4 +2129,77 @@ measured it +0.0004 Rfree at 5.0 sigma, worse in 4/4 sets at both cutoffs,
 with the damage largest at the inner shells. The transform is not the next
 step while PL's radial positional residual is 0.98 px against XDS's flat
 0.45-0.51.
+
+
+### 19.11 The sigma floor: a real asymmetry, inert, and a diagnosis got wrong
+
+19.10 named sigma estimation as the candidate its own residual work could
+not see, `gof` having no sigma in it. The circumstantial case was three
+independent indications: the 3D arm reports I/sigma 3.90 against the 2D
+arm's 4.60 and R-pim 0.101 against 0.083 on MORE observations, and Aimless
+fits it a different error model (ISa 18.7 vs 16.6).
+
+**What the code comparison found.** Expanded algebraically, the two paths'
+profile variances are the same expression -- peak term
+`(SP)^2 (SP^2 b + k_fit SP^3) / (SP^2)^2`, background term
+`(SP)^2 (SP/SP^2)^2 |bg| / n_bg` -- with exactly two differences:
+
+    term                       2D                    3D
+    negative-amplitude clamp   max(k_fit, 0)         none
+    variance floor             1e-6                  1.0
+
+and the 2D path carries a note at StandardProfile.cpp:889 recording that it
+DROPPED that same unit floor on purpose, because "a floor of 1 per slice
+inflates sigma of weak reflections". `profile3d_fit.csv` showed the 3D floor
+pinning SIGIPR for 20,996 of 65,456 reflections, 32.1%. The two differences
+belong together -- 2D's clamp exists so a negative k cannot cancel the
+background term and drive var to the floor -- so both were changed, making
+the block term for term identical to the 2D path's.
+
+**Measured: a no-op, and not by a small margin.**
+
+    arm                    free    s101    s202    s303    Rfree
+    3D baseline            0.2361  0.2378  0.2501  0.2448  0.2422
+    3D, floor removed      0.2361  0.2378  0.2501  0.2448  0.2422
+
+Identical in all four sets AND in every merging statistic. That uniformity
+is not a result, it is a symptom: `process.mtz` is byte identical
+(49194e3a4ce5c1f94c34d761c8cb9f40), with zero differing values in SIGIPR,
+IPR or SIGI.
+
+**Why, and the correction.** There is a SECOND floor, and it is the binding
+one: `kPostLpSigmaFloor = 1.0` (LpCorrection.hpp:41), applied AFTER the LP
+correction, in BOTH paths (Profile3d.cpp:744, ProcessPipeline.cpp:1720). LP
+multiplies sigma by `corr <= 0.77`, so anything the pre-LP floor lifted to
+1.0 falls below 1.0 again and is re-clamped to the same value. The written
+column proves it: SIGIPR minimum is 1.000003, nothing below. Removing the
+pre-LP floor could not change one output byte.
+
+So the premise was wrong. The pre-LP asymmetry is real in the source and
+INERT, both paths ending at the same shared clamp, and the 32.1% was
+measured on the CSV's pre-LP value, which is not the data Aimless reads. At
+the floor that actually applies:
+
+    SIGIPR at the post-LP floor    3D  767 / 65456   1.2%
+                                   2D   10 / 60559   0.0%
+
+A real asymmetry, two orders of magnitude smaller than the one claimed, and
+far too small to carry 0.0329.
+
+**REVERTED**, being provably inert.
+
+**What went wrong in the reasoning**, recorded because the shape of the
+mistake is reusable: the variance formulas were checked term for term and
+the floor was then treated as the only difference, without tracing sigma
+through LP to the written column. The 20-second check that would have
+caught it -- `min(SIGIPR)` in the MTZ -- was run only after the result came
+back suspiciously clean. Byte-identical output is a stronger signal than any
+Rfree table, and it should be the FIRST thing checked on a null, not the
+last.
+
+**Sigma is not excluded, only untested.** The three indications above still
+stand and nothing here probes them. The next test is `kPostLpSigmaFloor`
+itself, which is SHARED: changing it moves the 2D arm too, so it needs both
+arms re-measured rather than a 3D-only run, and the 2D arm stops being a
+fixed control for the duration.
 
