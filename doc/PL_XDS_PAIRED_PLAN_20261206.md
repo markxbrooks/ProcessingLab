@@ -1825,6 +1825,8 @@ In order of measured size:
      excluded by measurement. The remaining untried candidates are the
      background model and geometry refinement tuned for 3D, below.
   6. A non-planar background near the beam centre (19.2, last paragraph).
+     The phi-slope term is measured and neutral (19.9); the curvature is
+     not, and is the strongest remaining candidate.
   7. Geometry refinement for the 3D path is now inherited from the 2D
      branch's postrefinement. It has never been tuned for 3D.
 
@@ -1997,4 +1999,50 @@ should begin with the held-out residual check that review asked for -- and
 that needs instrumentation: profile_fit.csv carries the right columns
 (`gof`, `source`, `nlearn`, `holdout_eval`) but the 3D run emits only its
 header, because the 2D fitter alone populates it.
+
+
+### 19.9 The phi-dependent background term: measured, neutral, left as shipped
+
+19.5 item 4 and 19.6 item 6 both named the background. `use_phi_bg` adds a
+fourth parameter to the shoebox background fit, a linear slope in phi
+(`bg += d*dphi`, Profile3d.cpp:126, 3 parameters -> 4).
+`Profile3dSettings` defaults it TRUE; the 3D path has overridden it to
+FALSE since 250f56d ("Pre Isosurface State refactor"), a bulk commit with
+no recorded rationale and no measurement.
+
+**Predicted null before refining, from the integrated intensities:**
+
+    phi_bg OFF   mean I 7.7988   mean IPR 8.1651
+    phi_bg ON    mean I 7.7990   mean IPR 8.1641
+
+A change of about 0.01% -- two orders of magnitude smaller than the
+per-peak_half grouping (19.4b), which altered ~9% of profile intensities
+and still came out identical to four decimals.
+
+**Measured, same conditions as 19.7-19.8:**
+
+    arm                   free    s101    s202    s303    Rfree
+    phi_bg OFF (shipped)  0.2361  0.2378  0.2501  0.2448  0.2422
+    phi_bg ON             0.2361  0.2377  0.2504  0.2447  0.2422
+
+Identical to four decimals; per-set deltas 0.0000/-0.0001/+0.0003/-0.0001,
+mixed sign. Outer CC(1/2) 0.385 -> 0.396, every other statistic unchanged.
+
+The reason is physical rather than a bug: the shoebox spans five adjacent
+0.15-degree frames, so a LINEAR background slope across 0.75 degrees of a
+smooth background is very nearly zero. The fourth parameter has almost
+nothing to fit.
+
+**LEFT AS SHIPPED (false)**, on the 19.5a basis: exactly neutral, removes
+no defect, and a null result does not justify changing behaviour. The
+override is now commented with this measurement so it is not re-run blind,
+and the asymmetry with the struct default is explained rather than silent.
+
+**This does not close out "background" as a category.** 19.2's finding is a
+NON-PLANAR background near the beam centre -- curvature that a plane cannot
+follow whichever way this flag is set. Testing that needs a background
+model that can curve, which is real work rather than a flag flip, and it
+remains the strongest mechanism-backed candidate: unlike every shape lever
+rejected in 19.3-19.8, it is a bias source rather than a variance one,
+which fits a gap that has survived every variance-side change.
 

@@ -2666,6 +2666,14 @@ void run_process_profile_3d(
     s3.min_learners = 1000;
     s3.fallback_sigma_xy_px = 1.4;
     s3.fallback_sigma_phi_frames = 0.7;
+    // Profile3dSettings defaults this true; the 3D path has overridden it
+    // since 250f56d with no recorded reason. Measured both ways (19.9):
+    // Rfree 0.2422 either way, identical to four decimals in all four free
+    // sets, because a linear background slope across five adjacent frames
+    // of a smooth background is very nearly zero -- mean I moves 7.7988 ->
+    // 7.7990. Left as shipped: a null result does not justify changing
+    // behaviour. It is NOT the non-planar background 19.2 describes, which
+    // is curvature this plane cannot follow whichever way this flag is set.
     s3.use_phi_bg = false;
 
     const auto obs = diffraction::Profile3dFitter{}.fit(
